@@ -1,0 +1,111 @@
+#!/bin/zsh
+# Runs Reel's tests: the unit tests (swift test), then the built-in scenarios that drive the real app
+# (TestHooks.swift), checking each one prints what it must. Offline; about two minutes.
+#
+#   scripts/test.sh                 everything
+#   scripts/test.sh level savefail  just these scenarios (names below)
+#   scripts/test.sh --tsan          also the stress scenario under Thread Sanitizer (slower)
+#
+# Windows open on the display named by REEL_SCREEN (default "HP"), with no sound. The scenarios run from a
+# renamed copy of the app ("ReelTest"), so they get their own settings instead of a developer's.
+# Needs Homebrew's ffmpeg to make the test clips (scripts/make-test-media.sh).
+setopt null_glob
+cd "$(dirname "$0")/.."
+ROOT=$PWD
+TSAN=0; ONLY=()
+for a in "$@"; do [[ $a == --tsan ]] && TSAN=1 || ONLY+=$a; done
+
+W="${TMPDIR:-/tmp}/reel-tests"
+mkdir -p "$W/logs"
+export REEL_SCREEN=${REEL_SCREEN:-HP} REEL_TEST_MUTE=1
+
+print -P "%BUnit tests%b"
+# (The Command Line Tools sometimes miss Swift Testing's macro plugin on the first build after a change;
+# the same build straight away works, so that one error gets a second try.)
+for try in 1 2; do
+  swift test > "$W/logs/unit.log" 2>&1; UNIT=$?
+  [[ $UNIT == 0 ]] || ! grep -q "plugin for module 'TestingMacros' not found" "$W/logs/unit.log" && break
+done
+grep -E "✘|Test run with" "$W/logs/unit.log" | sed 's/^/  /'
+[[ $UNIT == 0 ]] || echo "  (output: $W/logs/unit.log)"
+
+print -P "\n%BBuilding%b"
+swift build -c release 2>&1 | tail -1 | sed 's/^/  /'
+[[ $pipestatus[1] == 0 ]] || { echo "  build failed"; exit 1; }
+scripts/make-test-media.sh "$W" | sed 's/^/  /'
+# A renamed copy: macOS keeps its settings apart ("ReelTest"), started fresh each run.
+cp .build/release/Reel "$W/ReelTest"
+defaults delete ReelTest >/dev/null 2>&1
+
+# Playlists for the scenarios (old single-file format: a JSON list, as REEL_LIBRARY accepts)
+track() { print -rn -- "{\"kind\":\"local\",\"source\":\"file://${2// /%20}\",\"autoTitle\":\"$1\",\"loop\":${3:-false},\"id\":\"$(uuidgen)\"}" }
+library() {   # file, playlist name, tracks…
+  local f=$1 name=$2; shift 2
+  print -r -- "[{\"name\":\"$name\",\"id\":\"$(uuidgen)\",\"tracks\":[${(j:,:)@}]}]" > "$f"
+}
+D="$W/demo" E="$W/extras"
+fresh() {     # writes the playlists again before each scenario (scenarios change them)
+  library "$W/album.json" Album "$(track Aurora "$D/Aurora.mp4" true)" "$(track 'Two languages' "$E/Two languages.mkv" true)"
+  library "$W/decoder.json" Decoder "$(track 'Two languages' "$E/Two languages.mkv" true)" "$(track HEVC "$E/HEVC 1080p.mkv" true)" "$(track alpha "$E/alpha.webm" true)"
+  library "$W/subs.json" Subs "$(track 'Two languages' "$E/Two languages.mkv")" "$(track Sidecar "$E/Sidecar.mp4")" "$(track Aurora "$D/Aurora.mp4")"
+  library "$W/demo.json" Demo "$(track Aurora "$D/Aurora.mp4")" "$(track 'Fractal dive' "$D/Fractal dive.mp4")" "$(track 'Deep sea' "$D/Deep sea.mp4")" "$(track 'Neon drift' "$D/Neon drift.mp4")"
+  rm -rf "${W:?}/folder"; mkdir -p "$W/folder"
+  for n in Alpha Beta; do
+    print -r -- "{\"format\":\"reel-playlist\",\"version\":2,\"name\":\"$n\",\"tracks\":[{\"name\":\"Aurora\",\"source\":\"file://${D// /%20}/Aurora.mp4\",\"loop\":false,\"skip\":false}]}" > "$W/folder/$n.reel"
+  done
+}
+
+PASS=0 FAILED=()
+# scenario name, library, env (K=V, several separated by "|"), then the lines its output must contain (grep -E patterns;
+# a pattern starting with "!" must NOT appear)
+scenario() {
+  local name=$1 lib=$2 envs=$3; shift 3
+  (( ${#ONLY} )) && (( ! ${ONLY[(Ie)$name]} )) && return
+  fresh
+  local log="$W/logs/$name.log"
+  printf "  %-10s " "$name"
+  env REEL_LIBRARY="$lib" "${(@s:|:)envs}" "$W/ReelTest" > "$log" 2>&1
+  local bad=()
+  for p in "$@"; do
+    if [[ $p == !* ]]; then grep -Eq -- "${p#!}" "$log" && bad+="unexpected: ${p#!}"
+    else grep -Eq -- "$p" "$log" || bad+="missing: $p"; fi
+  done
+  if (( ${#bad} )); then print -P "%F{red}FAIL%f"; printf '      %s\n' $bad; echo "      (output: $log)"; FAILED+=$name
+  else print -P "%F{green}pass%f"; (( PASS++ )); fi
+}
+
+print -P "\n%BScenarios%b"
+scenario listparse "$W/demo.json" "REEL_LISTPARSE_TEST=1" \
+  "remote live 'Cam' rtsp://cam.local/stream1" "'Example FM' http://radio.example:8000/stream" \
+  "remote 'Cdn live' https://cdn.example/live/index.m3u8" "udp://@:1234 → true" "notalink → false" "UDP port 1234"
+scenario level "$W/album.json" "REEL_LEVEL_TEST=$W" \
+  "level −6 dB: player volume 0.501" "boost ×2.00, tap peak 0\.[1-9]" "\(×(1\.9|2\.0)" \
+  "clamped to −24 dB" "Two languages −24 dB" 'limiter: 0.5 ×4 → \["1.000", "-1.000", "0.800"\]'
+scenario loopaudio "$W/album.json" "REEL_LOOPAUDIO_TEST=1" "16 s: t=" "!peak 0.000"
+scenario seekfail "$W/decoder.json" "REEL_SEEKFAIL_TEST=1" "playing yes, toast 'Can't jump there in this video'"
+scenario hardware "$W/decoder.json" "REEL_HW_TEST=1" "engine: FFBackend, hardware decoding: true"
+scenario subtitles "$W/subs.json" "REEL_SUBPREF_TEST=1" \
+  '2\. MKV, first time: choices \["English", "French"\], showing: off' \
+  '4\. back to the MKV: choices \["English", "French"\], showing: French' "No subtitles for this video"
+scenario dropaste "$W/demo.json" "REEL_LOOSE_TEST=$W|REEL_DROP_FILES=$D/Golden hour.mp4:$D/Neon drift.mp4:$D/Deep sea.mp4" \
+  "dropped on video → playing: LOOSE Golden hour, playlist unchanged: true" "added at the end: true" "offers Add: true"
+scenario savefail "$W/folder" "REEL_SAVEFAIL_TEST=1" \
+  "1\. folder read-only, renamed Alpha: Alpha\.reel .* reported: yes" "reported 1 time\(s\)" \
+  "2\. folder writable again: Alpha renamed\.reel" "4\. fixed: Alpha renamed\.reel" "!\(0 bytes\)"
+scenario stress "$W/decoder.json" "REEL_STRESS_TEST=1" "stress: 120 actions"
+
+if (( TSAN )); then
+  print -P "\n%BThread Sanitizer%b (stress scenario)"
+  swift build -c debug --sanitize=thread 2>&1 | tail -1 | sed 's/^/  /'
+  fresh
+  TSAN_OPTIONS=halt_on_error=0 REEL_LIBRARY="$W/decoder.json" REEL_STRESS_TEST=1 .build/debug/Reel > "$W/logs/tsan.log" 2>&1
+  n=$(grep -c "WARNING: ThreadSanitizer" "$W/logs/tsan.log")
+  if [[ $n == 0 ]] && grep -q "stress: 120 actions" "$W/logs/tsan.log"; then print -P "  %F{green}no data races%f"; (( PASS++ ))
+  else print -P "  %F{red}$n data race report(s)%f (output: $W/logs/tsan.log)"; FAILED+=tsan; fi
+fi
+
+defaults delete ReelTest >/dev/null 2>&1
+echo
+if [[ $UNIT != 0 ]]; then FAILED=(unit-tests $FAILED); fi
+if (( ${#FAILED} )); then print -P "%F{red}%B${#FAILED} failed:%b $FAILED%f ($PASS passed)"; exit 1; fi
+print -P "%F{green}%BAll $PASS scenarios passed%b%f, and the unit tests."

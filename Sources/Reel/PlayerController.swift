@@ -369,6 +369,8 @@ final class PlayerController: NSObject, NSWindowDelegate, BackendDelegate, Playl
     var debugLiveTag: Bool { titleOverlay.live }
     var debugIsLive: Bool { backend?.isLive ?? false }
     var debugVideoSize: CGSize { nativeSize ?? .zero }
+    /// Tests: no sound out of either player (volumes and levels still work as usual, just silently).
+    func debugMuteOutputs() { avBackend.player.isMuted = true; ffBackend.debugMuteOutput() }
     /// Tests: set Reel's volume (0…1 level) without the overlay.
     func debugSetVolume(_ level: Float) { volume = level; muted = false; applyVolume() }
     var debugFFBackend: FFBackend { ffBackend }

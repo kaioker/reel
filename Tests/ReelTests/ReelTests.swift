@@ -1,0 +1,105 @@
+import Foundation
+import Testing
+@testable import Reel
+
+// Pure logic, no app running: lists and links, levels and loudness, versions and signed updates, the .reel format.
+// (Scenarios that drive the real app are in TestHooks.swift; scripts/test.sh runs both.)
+
+@Suite("Lists and links") struct ListsAndLinks {
+    let base = URL(fileURLWithPath: "/Users/test/Lists/radio.m3u")
+
+    @Test func extendedM3U() {
+        let text = "\u{FEFF}#EXTM3U\n#EXTINF:215,Artist - Song\nMusic/song one.mp3\n"
+            + "#EXTINF:-1 group-title=\"News, World\" tvg-name=\"Channel 7\",\nhttp://tv.example/7.m3u8\n"
+            + "#EXTINF:-1,Cam\nrtsp://cam.local/stream1\nVideos\\clip.mp4\n/Volumes/Media/film.mkv\n"
+        let t = MediaResolver.tracks(forList: text, base: base, hlsTitle: "-")
+        #expect(t.map(\.displayName) == ["Artist - Song", "Channel 7", "Cam", "clip", "film"])
+        #expect(t[0].source == "file:///Users/test/Lists/Music/song%20one.mp3" && t[0].duration == 215)
+        #expect(t[1].kind == .remote && !t[1].isLive)
+        #expect(t[2].isLive && t[2].needsInAppDecoder)                       // RTSP: live, Reel's own decoder
+        #expect(t[3].source == "file:///Users/test/Lists/Videos/clip.mp4")   // a Windows-style relative path
+    }
+
+    @Test func plsAndHLS() {
+        let pls = "[playlist]\nFile1=http://radio.example:8000/stream\nTitle1=Example FM\nLength1=-1\nFile2=http://radio.example:8000/aac\nTitle2=Example FM (AAC)\n"
+        #expect(MediaResolver.tracks(forList: pls, base: URL(string: "http://radio.example/l.pls")!, hlsTitle: "-").map(\.displayName)
+                == ["Example FM", "Example FM (AAC)"])
+        let hls = "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\nseg0.ts\n"
+        let one = MediaResolver.tracks(forList: hls, base: URL(string: "https://cdn.example/live/index.m3u8")!, hlsTitle: "Live")
+        #expect(one.count == 1 && one[0].displayName == "Live" && one[0].isStream)   // an HLS playlist is one stream
+    }
+
+    @Test func linksAndTitles() {
+        for ok in ["rtsp://nvr:554/ch1", "udp://@:1234", "rtmp://live.example/app/key", "youtu.be/abc", "https://x.example/a.mp4"] {
+            #expect(MediaResolver.normalizedURL(ok) != nil, "\(ok)")
+        }
+        for no in ["rtsp://", "ftp://x.example/a.mp4", "notalink", "http://localhost"] { #expect(MediaResolver.normalizedURL(no) == nil, "\(no)") }
+        #expect(MediaResolver.title(for: URL(string: "https://cdn.example/news/hls/index.m3u8")!) == "news")
+        #expect(MediaResolver.title(for: URL(string: "udp://@:1234")!) == "UDP port 1234")
+    }
+}
+
+@Suite("Levels and loudness") struct Levels {
+    @Test func trackLevel() {
+        #expect(TrackLevel.clamp(40) == 12 && TrackLevel.clamp(-99) == -24 && TrackLevel.clamp(2.3) == 2.5)
+        #expect(TrackLevel.label(3) == "+3 dB" && TrackLevel.label(-4.5) == "−4.5 dB" && TrackLevel.label(0) == "0 dB")
+        #expect(abs(TrackLevel.factor(-6) - 0.501) < 0.001 && abs(TrackLevel.factor(6) - 1.995) < 0.001)
+    }
+
+    @Test func amplifyBendsPeaksInsteadOfClipping() {
+        var s: [Float] = [0.1, -0.2, 0.5, -0.5, 0.95]
+        s.withUnsafeMutableBufferPointer { TrackLevel.amplify($0.baseAddress!, count: $0.count, gain: 2) }
+        #expect(abs(s[0] - 0.2) < 1e-6 && abs(s[1] + 0.4) < 1e-6)       // below the knee: plain gain
+        #expect(s[2] < 1 && s[2] > 0.89 && s[4] <= 1 && s[4] > s[2])    // above it: bent, never past full scale
+        // (a peak far over full scale bends to within a hair of 1, which is 1 exactly in single precision)
+        #expect(s[3] == -s[2])                                           // symmetrical
+        var quiet: [Float] = [0.3]
+        quiet.withUnsafeMutableBufferPointer { TrackLevel.amplify($0.baseAddress!, count: 1, gain: 1) }
+        #expect(quiet == [0.3])                                          // gain 1: untouched
+    }
+
+    @Test func loudnessIsDecibels() {
+        #expect(Loudness.gain(1) == 1 && Loudness.gain(0) == 0)
+        #expect(abs(Loudness.gain(0.5) - powf(10, -22.5 / 20)) < 1e-4)    // half way = half the 45 dB range
+        for l: Float in [0.2, 0.5, 0.9] { #expect(abs(Loudness.level(forGain: Loudness.gain(l)) - l) < 1e-4) }
+    }
+}
+
+@Suite("Updates") struct Updates {
+    @Test func versions() {
+        #expect(Updater.parse("v26.48.03") == [26, 48, 3])
+        #expect(Updater.isNewer([26, 49, 1], than: [26, 48, 9]) && Updater.isNewer([27, 1, 1], than: [26, 52, 40]))
+        #expect(!Updater.isNewer([26, 48, 3], than: [26, 48, 3]) && !Updater.isNewer([26, 48, 2], than: [26, 48, 3]))
+    }
+
+    /// A message signed with Reel's real release key (scripts/release-signing.swift), so this checks the key
+    /// built into the app is the right one, and that anything else is turned away.
+    @Test func signedUpdates() {
+        let message = Data("Reel signed-update test".utf8)
+        let sig = Data(base64Encoded: "PvNydXdvwihz6aauGGUxuOEWb31BNEzzbAsscJC4/zjKziExoBrG/m8ybOtVWpfvwcsflq2R+ao9EX9h9ZHfDg==")!
+        #expect(Updater.signatureIsValid(sig, for: message))
+        #expect(!Updater.signatureIsValid(sig, for: message + Data([0])))          // a changed file
+        var bent = sig; bent[0] ^= 1
+        #expect(!Updater.signatureIsValid(bent, for: message))                      // a changed signature
+        #expect(!Updater.signatureIsValid(Data(), for: message))
+    }
+}
+
+@Suite("The .reel format") struct ReelFormat {
+    @Test func roundTripKeepsLevelsLoopsAndSkips() throws {
+        var a = Track(kind: .local, source: "file:///tmp/a.mp4", autoTitle: "A"); a.loop = true; a.levelDB = -4
+        var b = Track(kind: .remote, source: "rtsp://cam.local/1", autoTitle: "Cam"); b.skip = true
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("roundtrip-\(UUID()).reel")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try PlaylistFile(Playlist(name: "Mix", tracks: [a, b])).encoded().write(to: url)
+        let (name, back) = try #require(PlaylistFile.readNamed(url))
+        #expect(name == "Mix" && back.count == 2)
+        #expect(back[0].loop && back[0].levelDB == -4 && back[0].kind == .local)
+        #expect(back[1].isSkipped && back[1].isLive && back[1].kind == .remote)    // stream links come back as streams
+    }
+
+    @Test func anUnencodablePlaylistThrowsInsteadOfWritingNothing() {
+        var t = Track(kind: .local, source: "file:///tmp/a.mp4", autoTitle: "A"); t.duration = .nan
+        #expect(throws: (any Error).self) { try PlaylistFile(Playlist(name: "Bad", tracks: [t]), full: true).encoded() }
+    }
+}

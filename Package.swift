@@ -23,5 +23,13 @@ let package = Package(
                 "-Xlinker", "-rpath", "-Xlinker", ffmpeg + "/lib",
             ])]
         ),
+        // Unit tests for the pure logic (scripts/test.sh also runs the app's built-in scenarios)
+        .testTarget(
+            name: "ReelTests",
+            dependencies: ["Reel"],
+            path: "Tests/ReelTests",
+            swiftSettings: [.unsafeFlags(["-Xcc", "-I" + ffmpeg + "/include"])],
+            linkerSettings: [.unsafeFlags(["-L" + ffmpeg + "/lib", "-Xlinker", "-rpath", "-Xlinker", ffmpeg + "/lib"])]
+        ),
     ]
 )

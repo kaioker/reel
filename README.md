@@ -160,7 +160,11 @@ versions or options change).
 ./build.sh            # builds Reel.app here
 ./build.sh --install  # …and copies it to /Applications
 ./release.sh          # builds and publishes a new GitHub release
+scripts/test.sh       # unit tests, then scenarios that drive the real app (add --tsan for Thread Sanitizer)
 ```
+
+The scenarios play short clips that `scripts/make-test-media.sh` makes from FFmpeg's test generators (needs
+Homebrew's `ffmpeg`); windows open on the display named by `REEL_SCREEN`, with the sound off.
 
 Versions are numbered `vYY.WW.NN`: year, week of the year, then the build number that week. For example,
 `v26.51.12` is the twelfth build in week 51 of 2026.
