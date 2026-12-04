@@ -146,7 +146,10 @@ enum Updater {
                     do { try prepare(rel, in: tmp); c.resume() } catch { c.resume(throwing: error) }
                 }
             }
-            try startSwap(version: rel.version.map(String.init).joined(separator: "."), tmp: tmp)
+            // the version exactly as the staged app writes it ("26.49.01", leading zero and all): the helper
+            // compares it as text once the app is in place
+            guard let staged = shortVersion(of: staged) else { throw InstallError.notReel }
+            try startSwap(version: staged, tmp: tmp)
         } catch {
             try? FileManager.default.removeItem(at: staged)
             try? FileManager.default.removeItem(at: tmp)
@@ -196,6 +199,10 @@ enum Updater {
         try check(staged, expected: rel.version)
     }
 
+    private static func shortVersion(of app: URL) -> String? {
+        (NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist")) as? [String: Any])?["CFBundleShortVersionString"] as? String
+    }
+
     /// Fetches `url` into `file` (on a background queue: this waits).
     private static func download(_ url: URL, to file: URL) throws {
         let sem = DispatchSemaphore(value: 0)
@@ -212,9 +219,11 @@ enum Updater {
     /// It's Reel (same bundle identifier), the announced version, and its code signature verifies — which
     /// catches a damaged or half-unpacked download.
     private static func check(_ app: URL, expected: [Int]) throws {
-        guard let b = Bundle(url: app), b.bundleIdentifier == (Bundle.main.bundleIdentifier ?? "app.reel.player"),
+        // read straight from the file: Bundle caches by path, and the staged copy reuses one
+        let info = NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist")) as? [String: Any]
+        guard (info?["CFBundleIdentifier"] as? String) == (Bundle.main.bundleIdentifier ?? "app.reel.player"),
               FileManager.default.isExecutableFile(atPath: app.appendingPathComponent("Contents/MacOS/Reel").path) else { throw InstallError.notReel }
-        let v = b.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+        let v = info?["CFBundleShortVersionString"] as? String ?? "?"
         guard parse(v) == expected else { throw InstallError.wrongVersion(v) }
         guard run("/usr/bin/codesign", ["--verify", "--deep", "--strict", app.path]).0 == 0 else { throw InstallError.damaged }
     }
