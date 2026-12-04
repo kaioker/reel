@@ -245,7 +245,9 @@ final class Library {
         }
     }
 
-    private(set) var playlists: [Playlist] = []
+    private(set) var playlists: [Playlist] = [] { didSet { revision &+= 1 } }
+    /// Goes up with every change to any playlist (for views that cache what they show).
+    private(set) var revision = 0
     /// Whether a saved library was already on disk when Reel started (i.e. not a fresh install).
     private(set) var existedAtLaunch = false
     private var saveWork: DispatchWorkItem?

@@ -796,6 +796,46 @@ extension AppDelegate {
             var at = 0.0
             for (d, f) in steps { at += d; DispatchQueue.main.asyncAfter(deadline: .now() + at) { f(); fflush(stdout) } }
         }
+        if let dir = ProcessInfo.processInfo.environment["REEL_LARGE_TEST"] {
+            // Big playlists: a folder of 5,000 files imported twice (10,000 tracks), then search, scrolling, sorting,
+            // saving, reading it back, and a 20,000-channel list. Times in ms.
+            let pl = self.player!, panel = pl.panel
+            func ms(_ body: () -> Void) -> Int { let t = CFAbsoluteTimeGetCurrent(); body(); return Int((CFAbsoluteTimeGetCurrent() - t) * 1000) }
+            // generous limits (about ten times what an M-series Mac takes), so only a real slowdown trips them
+            var slow: [String] = []
+            func limit(_ what: String, _ took: Int, _ max: Int) { if took > max { slow.append("\(what) \(took) ms (limit \(max))") } }
+            pl.setPanel(open: true)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                let folder = URL(fileURLWithPath: dir)
+                let importMs = ms { panel.add(files: [folder], at: nil) }
+                let again = ms { panel.add(files: [folder], at: nil) }
+                let n = panel.allTracks.count
+                print("import a folder of 5,000 files: \(importMs) ms (again: \(again) ms) → \(n) tracks")
+                limit("import", max(importMs, again), 3000)
+                let scroll = ms { for r in stride(from: 0, to: n, by: 250) { panel.table.scrollRowToVisible(r); panel.table.displayIfNeeded() } }
+                print("scroll through \(n) tracks: \(scroll) ms"); limit("scroll", scroll, 2500)
+                let search = ms { panel.debugSearch("clip 4321") }
+                print("search: \(search) ms → \(panel.tracks.count) matches"); limit("search", search, 1000)
+                let searchScroll = ms { panel.debugSearch("clip"); for r in stride(from: 0, to: panel.tracks.count, by: 250) { panel.table.scrollRowToVisible(r); panel.table.displayIfNeeded() } }
+                print("search for “clip” and scroll the \(panel.tracks.count) matches: \(searchScroll) ms"); limit("search + scroll", searchScroll, 3000)
+                panel.debugSearch("")
+                let sort = ms { panel.sortShown(.titleAZ) }
+                print("sort by title: \(sort) ms"); limit("sort", sort, 1000)
+                let save = ms { Library.shared.saveNow() }
+                print("save: \(save) ms"); limit("save", save, 1500)
+                if let f = Library.shared.fileURL(for: panel.shownID) {
+                    var back = 0
+                    let read = ms { back = PlaylistFile.readSaved(f)?.0.tracks.count ?? -1 }
+                    print("read the saved playlist back: \(read) ms → \(back) tracks, \((try? Data(contentsOf: f).count) ?? 0) bytes"); limit("read back", read, 1500)
+                }
+                let m3u = "#EXTM3U\n" + (1...20_000).map { "#EXTINF:-1 tvg-name=\"Ch \($0)\" group-title=\"G\",Channel \($0)\nhttp://iptv.example/live/\($0).ts" }.joined(separator: "\n")
+                var channels = 0
+                let parse = ms { channels = MediaResolver.tracks(forList: m3u, base: URL(string: "http://iptv.example/list.m3u")!, hlsTitle: "-").count }
+                print("parse a 20,000-channel list: \(parse) ms → \(channels) tracks"); limit("channel list", parse, 5000)
+                print(slow.isEmpty ? "all within limits" : "TOO SLOW: " + slow.joined(separator: ", "))
+                fflush(stdout); NSApp.terminate(nil)
+            }
+        }
         if let list = ProcessInfo.processInfo.environment["REEL_WHITELIST_TEST"] {
             // FFmpeg opened the way Reel's player opens it (protocol whitelist included): a remote playlist whose
             // segments are file:// paths must be refused. REEL_WHITELIST_TEST="name=url,name=url"

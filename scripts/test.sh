@@ -51,6 +51,9 @@ fresh() {     # writes the playlists again before each scenario (scenarios chang
   print -rn -- 'not a playlist' > "$W/unreadable/Broken.reel"
   print -rn -- '{"format":"reel-playlist","version":2,"name":"Locked","tracks":[]}' > "$W/unreadable/Locked.reel"
   chmod 000 "$W/unreadable/Locked.reel"
+  # a big folder (5,000 empty files with video names) and an empty playlists folder for it
+  if [[ ! -d "$W/large/files" ]]; then mkdir -p "$W/large/files"; (cd "$W/large/files" && for i in {1..5000}; do : > "clip $i.mp4"; done); fi
+  rm -rf "${W:?}/large/lib"; mkdir -p "$W/large/lib"
   rm -rf "${W:?}/folder"; mkdir -p "$W/folder"
   for n in Alpha Beta; do
     print -r -- "{\"format\":\"reel-playlist\",\"version\":2,\"name\":\"$n\",\"tracks\":[{\"name\":\"Aurora\",\"source\":\"file://${D// /%20}/Aurora.mp4\",\"loop\":false,\"skip\":false}]}" > "$W/folder/$n.reel"
@@ -118,6 +121,7 @@ sleep 0.5
 scenario whitelist "$W/demo.json" "REEL_WHITELIST_TEST=good=http://127.0.0.1:$PORT/hls/good.m3u8,evil=http://127.0.0.1:$PORT/hls/evil.m3u8" \
   "good: [1-9][0-9]* packets read" "evil: 0 packets read"
 kill $SERVER 2>/dev/null
+scenario large "$W/large/lib" "REEL_LARGE_TEST=$W/large/files" "→ 10000 tracks" "→ 20000 tracks" "all within limits" "!TOO SLOW"
 scenario stress "$W/decoder.json" "REEL_STRESS_TEST=1" "stress: 120 actions"
 
 if (( TSAN )); then

@@ -240,14 +240,21 @@ final class PlaylistPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, N
 
     /// Every track in the shown playlist.
     var allTracks: [Track] { Library.shared.playlist(shownID)?.tracks ?? [] }
-    /// What the list shows: every track, or the ones matching the search.
+    /// What the list shows: every track, or the ones matching the search. Worked out once and kept until a playlist,
+    /// the shown playlist or the search changes — the table asks for it for every row it draws, and filtering
+    /// 10,000 tracks for each of them made scrolling a search take many seconds.
     var tracks: [Track] {
+        let key = TracksKey(revision: Library.shared.revision, shown: shownID, filter: filter)
+        if let c = tracksCache, c.key == key { return c.tracks }
         let all = allTracks
-        guard !filter.isEmpty else { return all }
-        return all.filter { t in
+        let shown = filter.isEmpty ? all : all.filter { t in
             [t.displayName, t.autoTitle, t.url?.lastPathComponent.removingPercentEncoding ?? ""].contains { $0.localizedCaseInsensitiveContains(filter) }
         }
+        tracksCache = (key, shown)
+        return shown
     }
+    private struct TracksKey: Equatable { var revision: Int; var shown: UUID; var filter: String }
+    private var tracksCache: (key: TracksKey, tracks: [Track])?
     /// Search (⌘F, or the magnifier beside the count): filters the list as you type; Esc closes it.
     private let searchField = NSSearchField()
     private(set) var searching = false
