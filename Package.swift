@@ -6,6 +6,11 @@ import Foundation
 // At runtime they're found in Reel.app/Contents/Frameworks (or in .deps/ when running a dev build).
 let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().path
 let ffmpeg = root + "/.deps/ffmpeg-shared"
+// With only the Command Line Tools, `swift test` sometimes builds without Swift Testing's macro plugin (it sits in
+// its own folder, which the build doesn't always pass along). Naming the folder makes it dependable; with Xcode's
+// toolchain the folder isn't there and nothing changes.
+let cltTestingPlugins = "/Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing"
+let testingPluginFlags = FileManager.default.fileExists(atPath: cltTestingPlugins) ? ["-plugin-path", cltTestingPlugins] : []
 
 let package = Package(
     name: "Reel",
@@ -28,7 +33,7 @@ let package = Package(
             name: "ReelTests",
             dependencies: ["Reel"],
             path: "Tests/ReelTests",
-            swiftSettings: [.unsafeFlags(["-Xcc", "-I" + ffmpeg + "/include"])],
+            swiftSettings: [.unsafeFlags(["-Xcc", "-I" + ffmpeg + "/include"] + testingPluginFlags)],
             linkerSettings: [.unsafeFlags(["-L" + ffmpeg + "/lib", "-Xlinker", "-rpath", "-Xlinker", ffmpeg + "/lib"])]
         ),
     ]

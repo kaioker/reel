@@ -20,12 +20,7 @@ mkdir -p "$W/logs"
 export REEL_SCREEN=${REEL_SCREEN:-HP} REEL_TEST_MUTE=1
 
 print -P "%BUnit tests%b"
-# (The Command Line Tools sometimes miss Swift Testing's macro plugin on the first build after a change;
-# the same build straight away works, so that one error gets a second try.)
-for try in 1 2; do
-  swift test > "$W/logs/unit.log" 2>&1; UNIT=$?
-  [[ $UNIT == 0 ]] || ! grep -q "plugin for module 'TestingMacros' not found" "$W/logs/unit.log" && break
-done
+swift test > "$W/logs/unit.log" 2>&1; UNIT=$?
 grep -E "✘|Test run with" "$W/logs/unit.log" | sed 's/^/  /'
 [[ $UNIT == 0 ]] || echo "  (output: $W/logs/unit.log)"
 
