@@ -666,6 +666,9 @@ final class PlaylistPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, N
     }
 
     func reloadAll() {
+        // what VoiceOver calls the two lists
+        table.setAccessibilityLabel("Tracks in “\(Library.shared.playlist(shownID)?.name ?? "playlist")”")
+        playlistTable.setAccessibilityLabel("Your playlists")
         func keep(_ t: NSTableView, _ ids: () -> [UUID], _ reload: () -> Void) {
             let before = ids()
             let sel = Set(t.selectedRowIndexes.compactMap { $0 < before.count ? before[$0] : nil })
@@ -799,6 +802,7 @@ final class PlaylistPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, N
         cell.detail.stringValue = (p.isUnsaved ? "Not saved · " : "") + Self.summary(p.tracks)
         let playing = delegate?.nowPlayingPlaylistID == p.id
         cell.badge.image = playing ? symbol("speaker.wave.2.fill", 11) : nil
+        cell.badge.setAccessibilityLabel(playing ? "Now playing" : nil)
         cell.title.textColor = playing ? .controlAccentColor : .white
         cell.title.toolTip = "Click to open · right-click to rename, export or delete · drag to reorder"
         cell.title.onCommit = { name in
@@ -875,6 +879,7 @@ final class PlaylistPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, N
         cell.detail.stringValue = d
         let playing = delegate?.nowPlayingTrackID == t.id
         cell.badge.image = playing ? symbol("speaker.wave.2.fill", 11) : nil
+        cell.badge.setAccessibilityLabel(playing ? "Now playing" : nil)
         cell.title.textColor = playing ? .controlAccentColor : .white
         cell.title.onCommit = { name in
             let n = name.trimmingCharacters(in: .whitespaces)

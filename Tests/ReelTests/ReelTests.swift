@@ -216,3 +216,13 @@ import Testing
         #expect(back[0].kind == .local && back[0].url?.path == home + "/Movies/My clip.mp4")
     }
 }
+
+@Suite("Accessibility") struct Accessibility {
+    @Test func spokenNamesLeaveOutShortcutsAndExplanations() {
+        #expect(spokenLabel("Search this playlist (⌘F)") == "Search this playlist")
+        #expect(spokenLabel("Loop this track (L)") == "Loop this track")
+        #expect(spokenLabel("Skip — stays in the playlist, playback passes over it") == "Skip")
+        #expect(spokenLabel("Track volume — level this track against the others (⌥⌘↑ / ⌥⌘↓ while it plays)") == "Track volume")
+        #expect(spokenLabel("Shuffle") == "Shuffle")
+    }
+}

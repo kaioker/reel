@@ -35,6 +35,11 @@ final class InteractionView: NSView, RightClickHandling {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
+        // for VoiceOver: what this is and how to drive it (the gestures have keyboard equivalents)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        setAccessibilityLabel("Video")
+        setAccessibilityHelp("Space plays or pauses, ← → skip 10 seconds, ↑ ↓ change track. Right-click for more.")
         registerForDraggedTypes([.fileURL, .URL, .string])
     }
     required init?(coder: NSCoder) { fatalError() }

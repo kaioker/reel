@@ -121,6 +121,7 @@ sleep 0.5
 scenario whitelist "$W/demo.json" "REEL_WHITELIST_TEST=good=http://127.0.0.1:$PORT/hls/good.m3u8,evil=http://127.0.0.1:$PORT/hls/evil.m3u8" \
   "good: [1-9][0-9]* packets read" "evil: 0 packets read"
 kill $SERVER 2>/dev/null
+scenario access "$W/demo.json" "REEL_A11Y_TEST=1|REEL_PLAY=first" "controls without a name: 0" "Tab reaches: .*TrackTable" "MenuIconButton says"
 scenario large "$W/large/lib" "REEL_LARGE_TEST=$W/large/files" "→ 10000 tracks" "→ 20000 tracks" "all within limits" "!TOO SLOW"
 scenario stress "$W/decoder.json" "REEL_STRESS_TEST=1" "stress: 120 actions"
 

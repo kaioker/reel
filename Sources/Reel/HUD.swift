@@ -2,8 +2,10 @@ import AppKit
 import AVFoundation
 import AVKit
 
+/// An SF Symbol as an image. No accessibility description: the symbol's name ("pause.fill") is no use to someone
+/// listening — the button or view showing it carries the spoken name (see `spokenLabel`).
 func symbol(_ name: String, _ size: CGFloat = 14, _ weight: NSFont.Weight = .medium) -> NSImage? {
-    NSImage(systemSymbolName: name, accessibilityDescription: name)?
+    NSImage(systemSymbolName: name, accessibilityDescription: nil)?
         .withSymbolConfiguration(.init(pointSize: size, weight: weight))
 }
 
@@ -14,7 +16,20 @@ func formatTime(_ t: Double) -> String {
     return h > 0 ? String(format: "%d:%02d:%02d", h, m, sec) : String(format: "%d:%02d", m, sec)
 }
 
+/// What VoiceOver says for an icon button: its tooltip without the shortcut and the explanation after a dash —
+/// "Search this playlist (⌘F)" → "Search this playlist"; "Skip — stays in the playlist…" → "Skip".
+func spokenLabel(_ tip: String) -> String {
+    var s = tip
+    if let r = s.range(of: " — ") { s = String(s[..<r.lowerBound]) }
+    if let r = s.range(of: #"\s*\([^()]*\)\s*$"#, options: .regularExpression) { s.removeSubrange(r) }
+    return s.trimmingCharacters(in: .whitespaces)
+}
+
 final class IconButton: NSButton {
+    /// The tooltip is also what VoiceOver says (shorter) and its help text (in full), and stays in step with it.
+    override var toolTip: String? {
+        didSet { setAccessibilityLabel(toolTip.map(spokenLabel)); setAccessibilityHelp(toolTip) }
+    }
     var on = false { didSet { contentTintColor = on ? .controlAccentColor : .white } }
     convenience init(_ sym: String, size: CGFloat = 14, tip: String, target: AnyObject?, action: Selector?) {
         self.init(frame: .zero)
@@ -143,6 +158,7 @@ final class PlaylistDot: NSButton {
         title = ""
         setButtonType(.momentaryChange)
         toolTip = "Show / hide playlist (⌘P)"
+        setAccessibilityLabel("Playlist"); setAccessibilityHelp("Shows or hides the playlist (⌘P)")
         focusRingType = .none
         refusesFirstResponder = true
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
@@ -401,7 +417,7 @@ private final class MenuIconButton: NSButton {
         isBordered = false
         title = ""
         toolTip = item.tip
-        setAccessibilityLabel(item.tip)
+        setAccessibilityLabel(spokenLabel(item.tip)); setAccessibilityHelp(item.tip)
         target = self; action = #selector(fire)
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
     }

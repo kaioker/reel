@@ -796,6 +796,49 @@ extension AppDelegate {
             var at = 0.0
             for (d, f) in steps { at += d; DispatchQueue.main.asyncAfter(deadline: .now() + at) { f(); fflush(stdout) } }
         }
+        if ProcessInfo.processInfo.environment["REEL_A11Y_TEST"] != nil {
+            // Accessibility: every button, field and table in the window (playlist open) and in the right-click menu
+            // must have a name VoiceOver can say; the window must be reachable by keyboard (Tab).
+            let pl = self.player!
+            func audit(_ root: NSView, _ place: String) -> [String] {
+                var missing: [String] = [], all: [NSView] = [root]
+                while let v = all.popLast() {
+                    all += v.subviews
+                    guard !v.isHidden else { continue }
+                    // buttons, the lists, the video, and pictures that stand for something (an image with a name)
+                    let isButton = v is NSButton && !(v.superview is NSTableCellView) && !(String(describing: type(of: v)).hasPrefix("_NSTheme"))
+                    let interesting = isButton || v is NSTableView || v is InteractionView || (v is NSImageView && (v as! NSImageView).image != nil && v.superview is NSTableCellView)
+                    guard interesting else { continue }
+                    let name = [v.accessibilityLabel(), v.accessibilityTitle(), (v as? NSButton)?.title].compactMap { $0 }.first { !$0.isEmpty }
+                    let what = "\(place): \(type(of: v)) tip='\(v.toolTip ?? "")'"
+                    if name == nil { missing.append(what + " — no name") }
+                    else if name!.wholeMatch(of: #/[a-z0-9]+(\.[a-z0-9]+)+/#) != nil { missing.append(what + " — says the symbol name '\(name!)'") }
+                    else { print("  \(place): \(type(of: v)) says “\(name!)”") }
+                }
+                return missing
+            }
+            pl.setPanel(open: true)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                var missing = audit(pl.window.contentView!.superview ?? pl.window.contentView!, "window")
+                let items = pl.currentTrack.map { pl.trackMenuItems($0, playlist: pl.current!.playlist, selection: []) } ?? []
+                IconMenu.debugAnchor = NSPoint(x: pl.window.frame.midX, y: pl.window.frame.midY)
+                IconMenu.shared.show(items, at: .zero)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                    if let n = IconMenu.shared.debugWindowNumber, let w = NSApp.window(withWindowNumber: n), let v = w.contentView { missing += audit(v, "right-click menu") }
+                    IconMenu.shared.close()
+                    print("controls without a name: \(missing.count)"); missing.forEach { print("  " + $0) }
+                    // Tab order from the first responder round
+                    pl.window.recalculateKeyViewLoop()
+                    var chain: [String] = [], v: NSView? = pl.window.initialFirstResponder ?? pl.window.contentView?.nextValidKeyView
+                    var seen = Set<ObjectIdentifier>()
+                    while let k = v, seen.insert(ObjectIdentifier(k)).inserted, chain.count < 30 {
+                        chain.append("\(type(of: k))"); v = k.nextValidKeyView
+                    }
+                    print("Tab reaches: \(chain.joined(separator: " → "))")
+                    fflush(stdout); NSApp.terminate(nil)
+                }
+            }
+        }
         if let dir = ProcessInfo.processInfo.environment["REEL_LARGE_TEST"] {
             // Big playlists: a folder of 5,000 files imported twice (10,000 tracks), then search, scrolling, sorting,
             // saving, reading it back, and a 20,000-channel list. Times in ms.
