@@ -88,46 +88,165 @@ enum Updater {
         if let window { a.beginSheetModal(for: window, completionHandler: respond) } else { respond(a.runModal()) }
     }
 
+    // MARK: Installing
+
+    /// Why an update couldn't be installed (Reel is left as it was).
+    enum InstallError: LocalizedError {
+        case download, unzip, notReel, wrongVersion(String), damaged, cantWrite(String), couldntStart(String)
+        var errorDescription: String? {
+            switch self {
+            case .download: return "The download didn't finish."
+            case .unzip: return "The download couldn't be unpacked."
+            case .notReel: return "The download isn't Reel."
+            case .wrongVersion(let v): return "The download is version \(v), not the one announced."
+            case .damaged: return "The downloaded app is damaged (its signature doesn't check out)."
+            case .cantWrite(let dir): return "Reel can't replace itself in “\(dir)”."
+            case .couldntStart(let why): return "The installer couldn't start (\(why))."
+            }
+        }
+    }
+
+    /// The bundle Reel is installed as, and the hidden places beside it used while updating.
+    private static var target: URL { Bundle.main.bundleURL }
+    private static var staged: URL { target.deletingLastPathComponent().appendingPathComponent(".Reel.app.update") }
+    private static var previous: URL { target.deletingLastPathComponent().appendingPathComponent(".Reel.app.previous") }
+    /// Written by the swap helper when it had to put the old version back; read (and removed) at the next launch.
+    private static var resultFile: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Reel/update-failed.txt")
+    }
+    private static var logFile: URL {
+        FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0].appendingPathComponent("Logs/Reel/update.log")
+    }
+
+    /// Downloads, checks and stages the update while Reel keeps running, then quits so the helper can swap it in.
+    /// Anything that goes wrong before the swap leaves Reel exactly as it was, and says why.
     @MainActor
     static func install(_ rel: Release, window: NSWindow?) async {
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("reel-update-\(UUID().uuidString)")
-        try? FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
-        let zip = tmp.appendingPathComponent("Reel.zip")
-        var ok = false
-        if let url = rel.zipURL, let (file, _) = try? await URLSession.shared.download(from: url) {
-            ok = (try? FileManager.default.moveItem(at: file, to: zip)) != nil
-        } else if let gh {
-            ok = await Task.detached { run(gh, ["release", "download", rel.tag, "--repo", repo, "--pattern", "Reel.zip", "--dir", tmp.path]).0 == 0 }.value
-        }
-        let unzipped = tmp.appendingPathComponent("new")
-        if ok { ok = await Task.detached { run("/usr/bin/ditto", ["-x", "-k", zip.path, unzipped.path]).0 == 0 }.value }
-        let newApp = unzipped.appendingPathComponent("Reel.app")
-        guard ok, FileManager.default.fileExists(atPath: newApp.path) else {
-            alert("The update couldn't be downloaded.", "Try again later, or run ./install.sh.", window: window)
+        do {
+            // (blocking work — downloading, unzipping, checking — on a plain background queue)
+            try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    do { try prepare(rel, in: tmp); c.resume() } catch { c.resume(throwing: error) }
+                }
+            }
+            try startSwap(version: rel.version.map(String.init).joined(separator: "."), tmp: tmp)
+        } catch {
+            try? FileManager.default.removeItem(at: staged)
+            try? FileManager.default.removeItem(at: tmp)
+            alert("The update couldn't be installed.", (error as? LocalizedError)?.errorDescription ?? error.localizedDescription, window: window)
             return
         }
-        // Swap the bundle after we quit, then relaunch.
-        let target = Bundle.main.bundleURL.path
-        let script = """
-        while kill -0 \(ProcessInfo.processInfo.processIdentifier) 2>/dev/null; do sleep 0.2; done
-        rm -rf "\(target)"
-        /usr/bin/ditto "\(newApp.path)" "\(target)"
-        /usr/bin/xattr -dr com.apple.quarantine "\(target)" 2>/dev/null
-        \(ProcessInfo.processInfo.environment["REEL_UPDATE_NOOPEN"] == nil ? "/usr/bin/open \"\(target)\"" : "")
-        rm -rf "\(tmp.path)"
-        """
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/bin/zsh")
-        p.arguments = ["-c", script]
-        try? p.run()
         isRelaunching = true
         willRelaunch?()
         Library.shared.saveNow()
         NSApp.terminate(nil)
     }
 
+    /// Download → unpack → check it's the right Reel and undamaged → copy beside the installed app → check again.
+    private static func prepare(_ rel: Release, in tmp: URL) throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+        let zip = tmp.appendingPathComponent("Reel.zip")
+        if let local = ProcessInfo.processInfo.environment["REEL_UPDATE_ZIP"] {          // tests: a zip on disk
+            try fm.copyItem(at: URL(fileURLWithPath: local), to: zip)
+        } else if let url = rel.zipURL {
+            let sem = DispatchSemaphore(value: 0)
+            var file: URL?
+            URLSession.shared.downloadTask(with: url) { f, r, _ in
+                if let f, (r as? HTTPURLResponse)?.statusCode == 200 {
+                    let keep = tmp.appendingPathComponent("download.zip")
+                    if (try? fm.moveItem(at: f, to: keep)) != nil { file = keep }
+                }
+                sem.signal()
+            }.resume()
+            sem.wait()
+            guard let file else { throw InstallError.download }
+            try fm.moveItem(at: file, to: zip)
+        } else if let gh {
+            guard run(gh, ["release", "download", rel.tag, "--repo", repo, "--pattern", "Reel.zip", "--dir", tmp.path]).0 == 0 else { throw InstallError.download }
+        } else { throw InstallError.download }
+
+        let unzipped = tmp.appendingPathComponent("new")
+        guard run("/usr/bin/ditto", ["-x", "-k", zip.path, unzipped.path]).0 == 0 else { throw InstallError.unzip }
+        let app = unzipped.appendingPathComponent("Reel.app")
+        try check(app, expected: rel.version)
+
+        // Staged beside the installed app (same disk), so the swap after quitting is two quick renames.
+        let dir = target.deletingLastPathComponent()
+        guard fm.isWritableFile(atPath: dir.path) else { throw InstallError.cantWrite(dir.path) }
+        try? fm.removeItem(at: staged)
+        guard run("/usr/bin/ditto", [app.path, staged.path]).0 == 0 else { throw InstallError.cantWrite(dir.path) }
+        try check(staged, expected: rel.version)
+    }
+
+    /// It's Reel (same bundle identifier), the announced version, and its code signature verifies — which
+    /// catches a damaged or half-unpacked download.
+    private static func check(_ app: URL, expected: [Int]) throws {
+        guard let b = Bundle(url: app), b.bundleIdentifier == (Bundle.main.bundleIdentifier ?? "app.reel.player"),
+              FileManager.default.isExecutableFile(atPath: app.appendingPathComponent("Contents/MacOS/Reel").path) else { throw InstallError.notReel }
+        let v = b.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+        guard parse(v) == expected else { throw InstallError.wrongVersion(v) }
+        guard run("/usr/bin/codesign", ["--verify", "--deep", "--strict", app.path]).0 == 0 else { throw InstallError.damaged }
+    }
+
+    /// The helper that swaps the staged app in once Reel has quit: the old app is moved aside (not deleted), the
+    /// new one renamed into place and checked, and on any failure the old one goes back and the next launch says
+    /// so. Paths go in as arguments (never pasted into the script). It logs to ~/Library/Logs/Reel/update.log.
+    private static func startSwap(version: String, tmp: URL) throws {
+        try? FileManager.default.createDirectory(at: logFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: resultFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let script = #"""
+        pid=$1 target=$2 staged=$3 previous=$4 version=$5 result=$6 tmp=$7 relaunch=$8 testBreak=$9
+        say() { print -r -- "$(date '+%F %T') $*" >> "$LOG" }
+        fail() { say "FAILED: $1"; print -r -- "$1" > "$result" }
+        say "updating to $version: waiting for Reel ($pid) to quit"
+        for i in {1..300}; do kill -0 $pid 2>/dev/null || break; sleep 0.2; done
+        if kill -0 $pid 2>/dev/null; then fail "Reel didn't quit."; rm -rf "$staged" "$tmp"; exit 1; fi
+        rm -rf "$previous"
+        if ! mv "$target" "$previous"; then
+          fail "The old version couldn't be moved aside."; rm -rf "$staged" "$tmp"
+          [[ $relaunch == 1 ]] && /usr/bin/open "$target"; exit 1
+        fi
+        [[ $testBreak == 1 ]] && rm -f "$staged/Contents/MacOS/Reel"
+        if mv "$staged" "$target"            && /usr/bin/codesign --verify --deep --strict "$target" 2>>"$LOG"            && [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$target/Contents/Info.plist" 2>/dev/null)" == "$version" ]]; then
+          /usr/bin/xattr -dr com.apple.quarantine "$target" 2>/dev/null
+          rm -rf "$previous"; rm -f "$result"
+          say "installed $version"
+        else
+          rm -rf "$target" "$staged"
+          if mv "$previous" "$target"; then fail "The new version didn't check out once in place, so the previous one was put back."
+          else fail "The new version didn't check out, and the previous one couldn't be put back: it's at $previous"; fi
+        fi
+        rm -rf "$tmp"
+        [[ $relaunch == 1 ]] && /usr/bin/open "$target"
+        exit 0
+        """#
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        let env = ProcessInfo.processInfo.environment
+        p.arguments = ["-c", script, "reel-update", String(ProcessInfo.processInfo.processIdentifier), target.path, staged.path,
+                       previous.path, version, resultFile.path, tmp.path, env["REEL_UPDATE_NOOPEN"] == nil ? "1" : "0",
+                       env["REEL_UPDATE_BREAK"] == nil ? "0" : "1"]
+        p.environment = ["LOG": logFile.path, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
+        do { try p.run() } catch { throw InstallError.couldntStart(error.localizedDescription) }
+    }
+
+    /// At launch: if the last update had to be rolled back, say so (once).
+    @MainActor @discardableResult
+    static func reportFailedUpdate(window: NSWindow?) -> Bool {
+        guard let why = try? String(contentsOf: resultFile, encoding: .utf8) else { return false }
+        try? FileManager.default.removeItem(at: resultFile)
+        alert("The last update couldn't be installed.", why.trimmingCharacters(in: .whitespacesAndNewlines)
+              + " You're still on v\(currentVersionString ?? "?").", window: window)
+        return true
+    }
+
     @MainActor
     private static func alert(_ title: String, _ info: String?, window: NSWindow?) {
+        if ProcessInfo.processInfo.environment["REEL_UPDATE_TEST"] != nil {          // tests: no dialog to block on
+            print("ALERT: \(title) \(info ?? "")"); fflush(stdout); NSApp.terminate(nil); return
+        }
         let a = NSAlert()
         a.messageText = title
         if let info { a.informativeText = info }

@@ -41,6 +41,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if Bundle.main.bundleURL.pathExtension == "app",
            !env.keys.contains(where: { $0.hasPrefix("REEL_") }) || env["REEL_STARTUP_UPDATE_TEST"] != nil {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                // a rolled-back update is reported instead of being offered again straight away
+                if Updater.reportFailedUpdate(window: self.player.window) { return }
                 Task { @MainActor in await Updater.check(interactive: false, window: self.player.window) }
             }
         }
@@ -321,14 +323,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             }
         }
         if let mode = ProcessInfo.processInfo.environment["REEL_UPDATE_TEST"] {
-            Task { @MainActor in
+            // "report": what the next launch says after a rolled-back update
+            if mode == "report" { if !Updater.reportFailedUpdate(window: nil) { print("nothing to report"); NSApp.terminate(nil) } }
+            else { Task { @MainActor in
                 let cur = Updater.currentVersionString ?? "none"
                 guard let rel = await Updater.latest() else { print("lookup failed"); fflush(stdout); NSApp.terminate(nil); return }
                 print("latest on GitHub: \(rel.tag) via \(rel.zipURL == nil ? "gh (private repo)" : "public API")  this build: \(cur)  newer? \(Updater.isNewer(rel.version, than: Updater.parse(cur)))")
                 print("compare checks:", Updater.isNewer([26,48,3], than: [26,48,2]), Updater.isNewer([26,49,1], than: [26,48,9]), Updater.isNewer([27,1,1], than: [26,52,40]), !Updater.isNewer([26,48,3], than: [26,48,3]))
                 fflush(stdout)
                 if mode == "install" { await Updater.install(rel, window: nil) } else { NSApp.terminate(nil) }
-            }
+            } }
         }
         if let out = ProcessInfo.processInfo.environment["REEL_FLASH2_TEST"] {
             // flash several times (as repeated clicks would), then capture one held frame
