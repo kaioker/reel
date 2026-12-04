@@ -143,3 +143,39 @@ import Testing
         #expect(MediaResolver.ffmpegProtocols(for: "gopher://x") == "none")
     }
 }
+
+@Suite("Running other programs") struct Subprocesses {
+    @Test func collectsOutput() {
+        let r = Subprocess.run("/bin/echo", ["hello"], timeout: 5)
+        #expect(r.ok && String(data: r.output, encoding: .utf8) == "hello\n")
+    }
+
+    @Test func stopsAtItsDeadline() {
+        let t = Date()
+        let r = Subprocess.run("/bin/sleep", ["30"], timeout: 0.5)
+        #expect(r.ending == .timedOut && Date().timeIntervalSince(t) < 3)
+    }
+
+    @Test func stopsWhenItGoesQuiet() {
+        let r = Subprocess.run("/bin/sh", ["-c", "echo started; sleep 30"], timeout: 60, quietLimit: 0.6)
+        #expect(r.ending == .wentQuiet && String(data: r.output, encoding: .utf8) == "started\n")
+    }
+
+    @Test func stopsWhenNoLongerWanted() {
+        let token = CancelToken()
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) { token.cancel() }
+        let t = Date()
+        let r = Subprocess.run("/bin/sleep", ["30"], timeout: 60, shouldStop: { token.isCancelled })
+        #expect(r.ending == .cancelled && Date().timeIntervalSince(t) < 3)
+    }
+
+    @Test func killsWhatIgnoresAPoliteStop() {
+        let t = Date()
+        let r = Subprocess.run("/bin/sh", ["-c", "trap '' TERM; sleep 30 & wait; sleep 30"], timeout: 0.4)
+        #expect(r.ending == .timedOut && Date().timeIntervalSince(t) < 6)      // SIGTERM ignored → SIGKILL after 3 s
+    }
+
+    @Test func aMissingProgramFailsCleanly() {
+        #expect(Subprocess.run("/nonexistent/tool", [], timeout: 5).ending == .couldntStart)
+    }
+}

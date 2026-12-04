@@ -83,7 +83,7 @@ scenario listparse "$W/demo.json" "REEL_LISTPARSE_TEST=1" \
 scenario level "$W/album.json" "REEL_LEVEL_TEST=$W" \
   "level −6 dB: player volume 0.501" "boost ×2.00, tap peak 0\.[1-9]" "\(×(1\.9|2\.0)" \
   "clamped to −24 dB" "Two languages −24 dB" 'limiter: 0.5 ×4 → \["1.000", "-1.000", "0.800"\]'
-scenario loopaudio "$W/album.json" "REEL_LOOPAUDIO_TEST=1" "16 s: t=" "!peak 0.000"
+scenario loopaudio "$W/album.json" "REEL_LOOPAUDIO_TEST=1" "16 s: t=" "longest quiet stretch: [01] s"
 scenario seekfail "$W/decoder.json" "REEL_SEEKFAIL_TEST=1" "playing yes, toast 'Can't jump there in this video'"
 scenario hardware "$W/decoder.json" "REEL_HW_TEST=1" "engine: FFBackend, hardware decoding: true"
 scenario subtitles "$W/subs.json" "REEL_SUBPREF_TEST=1" \

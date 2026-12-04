@@ -165,6 +165,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { true }
     func applicationWillTerminate(_ n: Notification) {
+        Subprocess.terminateAll()         // a conversion mustn't carry on after Reel has gone
         player.saveResumePoint()          // reopen on this track, at this spot
         player.saveState()
     }

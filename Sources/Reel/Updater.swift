@@ -42,18 +42,12 @@ enum Updater {
         ["/opt/homebrew/bin/gh", "/usr/local/bin/gh"].first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 
+    /// gh, ditto, codesign: each gets a few minutes at most (a stuck one fails the update instead of hanging it).
     @discardableResult
-    static func run(_ exe: String, _ args: [String]) -> (Int32, String) {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: exe)
-        p.arguments = args
-        let out = Pipe()
-        p.standardOutput = out
-        p.standardError = FileHandle.nullDevice
-        do { try p.run() } catch { return (-1, "") }
-        let data = out.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
-        return (p.terminationStatus, String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
+    static func run(_ exe: String, _ args: [String], timeout: TimeInterval = 300) -> (Int32, String) {
+        let r = Subprocess.run(exe, args, timeout: timeout)
+        guard r.ending == .finished else { return (-1, "") }
+        return (r.status, String(data: r.output, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
     }
 
     /// Public repos answer the GitHub API directly; private ones go through your logged-in `gh`.
@@ -71,7 +65,9 @@ enum Updater {
             return Release(tag: tag, version: parse(tag), zipURL: asset("Reel.zip"), sigURL: asset("Reel.zip.sig"))
         }
         guard let gh else { return nil }
-        let (code, tag) = await Task.detached { run(gh, ["release", "view", "--repo", repo, "--json", "tagName", "--jq", ".tagName"]) }.value
+        let (code, tag) = await withCheckedContinuation { c in
+            DispatchQueue.global().async { c.resume(returning: run(gh, ["release", "view", "--repo", repo, "--json", "tagName", "--jq", ".tagName"], timeout: 30)) }
+        }
         guard code == 0, !tag.isEmpty else { return nil }
         return Release(tag: tag, version: parse(tag), zipURL: nil)
     }

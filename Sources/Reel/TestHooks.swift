@@ -740,14 +740,19 @@ extension AppDelegate {
             for (d, f) in steps { at += d; DispatchQueue.main.asyncAfter(deadline: .now() + at) { f(); fflush(stdout) } }
         }
         if ProcessInfo.processInfo.environment["REEL_LOOPAUDIO_TEST"] != nil {
-            // Audio keeps coming across a loop of a short file in Reel's decoder (peak per second). Output muted.
+            // Audio keeps coming across a loop of a short file in Reel's decoder (peak of what's decoded, per second).
+            // Decoding runs about a second ahead, so the second just before a loop can be quiet (all of it already
+            // decoded); a real gap would be two quiet seconds in a row. Output muted.
             let pl = self.player!, p = Library.shared.playlists[0], ff = pl.debugFFBackend
             ff.debugMuteOutput()
             pl.panelPlay(playlist: p.id, track: p.tracks.first { $0.displayName == "Two languages" }!.id)
+            var quietRun = 0, longest = 0
             for i in 1...16 {
                 DispatchQueue.main.asyncAfter(deadline: .now() + Double(i)) {
-                    print(String(format: "%2d s: t=%.1f peak %.3f", i, pl.debugCurrentTime, ff.takeDebugPeak())); fflush(stdout)
-                    if i == 16 { NSApp.terminate(nil) }
+                    let peak = ff.takeDebugPeak()
+                    quietRun = peak > 0 ? 0 : quietRun + 1; longest = max(longest, quietRun)
+                    print(String(format: "%2d s: t=%.1f peak %.3f", i, pl.debugCurrentTime, peak)); fflush(stdout)
+                    if i == 16 { print("longest quiet stretch: \(longest) s"); fflush(stdout); NSApp.terminate(nil) }
                 }
             }
         }

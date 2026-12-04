@@ -1,5 +1,6 @@
 import Foundation
 import UniformTypeIdentifiers
+import os
 
 /// Turns pasted text, URLs and dropped files into Tracks.
 enum MediaResolver {
@@ -371,13 +372,17 @@ enum MediaResolver {
     }
 
     /// Converts a transparent WebM to HEVC-with-alpha (which macOS plays with real transparency). Cached.
-    static func alphaMovie(for url: URL, progress: (@Sendable (Double) -> Void)? = nil) async -> URL? {
-        await convertedMovie(for: url, keepAlpha: true, progress: progress)
+    static func alphaMovie(for url: URL, cancel: CancelToken? = nil, progress: (@Sendable (Double) -> Void)? = nil) async -> URL? {
+        await convertedMovie(for: url, keepAlpha: true, cancel: cancel, progress: progress)
     }
 
     /// Converts something macOS can't decode into HEVC it always can (cached). `keepAlpha` is for
     /// transparent WebM; otherwise it's a plain conversion (e.g. VP9 variants Apple's decoder rejects).
-    static func convertedMovie(for url: URL, keepAlpha: Bool, progress: (@Sendable (Double) -> Void)? = nil) async -> URL? {
+    /// Converts what macOS can't play into a movie it can (HEVC, cached). `cancel`: stops ffmpeg when you've moved
+    /// on. It's also stopped if it goes 90 s without progress (stuck), after two hours whatever happens, and at once
+    /// for something with no length (a live stream, which would never finish).
+    static func convertedMovie(for url: URL, keepAlpha: Bool, cancel: CancelToken? = nil,
+                               progress: (@Sendable (Double) -> Void)? = nil) async -> URL? {
         guard let ffmpeg = findFFmpeg() else { return nil }
         let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent(keepAlpha ? "Reel/alpha" : "Reel/converted", isDirectory: true)
@@ -391,53 +396,43 @@ enum MediaResolver {
         if FileManager.default.fileExists(atPath: out.path) { return out }
         let tmp = dir.appendingPathComponent(hash + ".part.mov")
         let input = url.isFileURL ? url.path : url.absoluteString
-        let ok: Bool = await withCheckedContinuation { cont in
+        // "info" so the input's Duration line is printed (read below for the % — no ffprobe needed)
+        var args = ["-hide_banner", "-loglevel", "info", "-nostats", "-progress", "pipe:1", "-y", "-threads", "0"]
+        if !url.isFileURL { args += ["-user_agent", browserUA] }
+        // libvpx (not ffmpeg's native vp9 decoder) is what actually decodes the alpha plane. The software
+        // VP9-with-alpha decode is the slow part; the hardware encoder runs in speed-priority mode (~1.8× faster).
+        if keepAlpha { args += ["-c:v", "libvpx-vp9"] }
+        args += ["-protocol_whitelist", ffmpegProtocols(for: input), "-i", input]
+        let video = keepAlpha
+            ? ["-c:v", "hevc_videotoolbox", "-alpha_quality", "0.9", "-tag:v", "hvc1", "-q:v", "70"]
+            : ["-c:v", "hevc_videotoolbox", "-tag:v", "hvc1", "-q:v", "65"]
+        args += video + ["-realtime", "1", "-prio_speed", "1", "-c:a", "aac", tmp.path]
+        let duration = OSAllocatedUnfairLock(initialState: 0.0)
+        let noLength = CancelToken()
+        let result: Subprocess.Result = await withCheckedContinuation { cont in
             DispatchQueue.global(qos: .userInitiated).async {
-                let p = Process()
-                p.executableURL = URL(fileURLWithPath: ffmpeg)
-                // "info" so the input's Duration line is printed (read below for the % — no ffprobe needed)
-                var args = ["-hide_banner", "-loglevel", "info", "-nostats", "-progress", "pipe:1", "-y", "-threads", "0"]
-                if !url.isFileURL { args += ["-user_agent", browserUA] }
-                // libvpx (not ffmpeg's native vp9 decoder) is what actually decodes the alpha plane.
-                // The software VP9-with-alpha decode is the slow part; the hardware encoder runs in
-                // speed-priority mode (~1.8× faster than default).
-                if keepAlpha { args += ["-c:v", "libvpx-vp9"] }
-                args += ["-protocol_whitelist", ffmpegProtocols(for: input), "-i", input]
-                let video = keepAlpha
-                    ? ["-c:v", "hevc_videotoolbox", "-alpha_quality", "0.9", "-tag:v", "hvc1", "-q:v", "70"]
-                    : ["-c:v", "hevc_videotoolbox", "-tag:v", "hvc1", "-q:v", "65"]
-                p.arguments = args + video + ["-realtime", "1", "-prio_speed", "1", "-c:a", "aac", tmp.path]
-                let out = Pipe(), err = Pipe()
-                p.standardOutput = out
-                p.standardError = err
-                let lock = NSLock()
-                var duration = 0.0
-                err.fileHandleForReading.readabilityHandler = { h in
-                    guard let text = String(data: h.availableData, encoding: .utf8) else { return }
-                    // no length: a live stream, which would never finish converting (and would fill the disk)
-                    if text.contains("Duration: N/A") { p.terminate(); return }
-                    guard let m = text.firstMatch(of: #/Duration: (\d+):(\d+):(\d+(?:\.\d+)?)/#) else { return }
-                    let d = (Double(m.1) ?? 0) * 3600 + (Double(m.2) ?? 0) * 60 + (Double(m.3) ?? 0)
-                    lock.lock(); if duration == 0 { duration = d }; lock.unlock()
-                }
-                if let progress {
-                    out.fileHandleForReading.readabilityHandler = { h in
-                        guard let text = String(data: h.availableData, encoding: .utf8) else { return }
-                        lock.lock(); let d = duration; lock.unlock()
-                        guard d > 0 else { return }
+                let r = Subprocess.run(ffmpeg, args, timeout: 2 * 3600, quietLimit: 90,
+                    shouldStop: { cancel?.isCancelled == true || noLength.isCancelled },
+                    stdout: { data in
+                        let d = duration.withLock { $0 }
+                        guard let progress, d > 0, let text = String(data: data, encoding: .utf8) else { return }
                         for line in text.split(separator: "\n") where line.hasPrefix("out_time_us=") {
                             if let us = Double(line.dropFirst(12)) { progress(min(1, us / 1_000_000 / d)) }
                         }
-                    }
-                }
-                do { try p.run() } catch { cont.resume(returning: false); return }
-                p.waitUntilExit()
-                out.fileHandleForReading.readabilityHandler = nil
-                err.fileHandleForReading.readabilityHandler = nil
-                cont.resume(returning: p.terminationStatus == 0)
+                    },
+                    stderr: { data in
+                        guard let text = String(data: data, encoding: .utf8) else { return }
+                        // no length: a live stream, which would never finish converting (and would fill the disk)
+                        if text.contains("Duration: N/A") { noLength.cancel(); return }
+                        guard let m = text.firstMatch(of: #/Duration: (\d+):(\d+):(\d+(?:\.\d+)?)/#) else { return }
+                        let d = (Double(m.1) ?? 0) * 3600 + (Double(m.2) ?? 0) * 60 + (Double(m.3) ?? 0)
+                        duration.withLock { if $0 == 0 { $0 = d } }
+                    })
+                cont.resume(returning: r)
             }
         }
-        guard ok else { try? FileManager.default.removeItem(at: tmp); return nil }
+        if debugLog && !result.ok { print("convert ended: \(result.ending), status \(result.status)"); fflush(stdout) }
+        guard result.ok else { try? FileManager.default.removeItem(at: tmp); return nil }
         try? FileManager.default.moveItem(at: tmp, to: out)
         return out
     }
@@ -544,16 +539,9 @@ enum MediaResolver {
     private static func ytdlpPlaylist(_ bin: String, list: String) async -> [Track] {
         await withCheckedContinuation { cont in
             DispatchQueue.global().async {
-                let p = Process()
-                p.executableURL = URL(fileURLWithPath: bin)
-                p.arguments = ["--flat-playlist", "-J", "https://www.youtube.com/playlist?list=\(list)"]
-                let pipe = Pipe()
-                p.standardOutput = pipe
-                p.standardError = FileHandle.nullDevice
-                do { try p.run() } catch { cont.resume(returning: []); return }
-                let data = pipe.fileHandleForReading.readDataToEndOfFile()
-                p.waitUntilExit()
-                guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                // (a playlist of a few thousand videos takes yt-dlp well under a minute)
+                let r = Subprocess.run(bin, ["--flat-playlist", "-J", "https://www.youtube.com/playlist?list=\(list)"], timeout: 90)
+                guard r.ok, let obj = try? JSONSerialization.jsonObject(with: r.output) as? [String: Any],
                       let entries = obj["entries"] as? [[String: Any]] else { cont.resume(returning: []); return }
                 let tracks = entries.compactMap { e -> Track? in
                     guard let id = e["id"] as? String else { return nil }

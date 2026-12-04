@@ -21,6 +21,8 @@ final class PlayerController: NSObject, NSWindowDelegate, BackendDelegate, Playl
     lazy var extras = PlaybackExtras(player: self)
     let playlistDot = PlaylistDot()
     let titleOverlay = TitleOverlay()
+    /// Stops the conversion running for what's playing (if any) when something else is played.
+    var conversionCancel: CancelToken?
     // (state for the gestures and resizing in PlayerController+Gestures / +Window)
     var scrollTarget: Double?
     var overlayHideWork: DispatchWorkItem?
@@ -365,6 +367,7 @@ final class PlayerController: NSObject, NSWindowDelegate, BackendDelegate, Playl
         if pid != transientID, Library.shared.playlist(pid)?.isUnsaved != true { Prefs.lastPlaylist = pid.uuidString }
         emptyHint.isHidden = true
         loadToken += 1
+        conversionCancel?.cancel(); conversionCancel = nil      // a conversion for what was playing isn't wanted now
         fallbackStage = 0
         let token = loadToken
         if debugLog { print("PLAY \(track.displayName) [\(track.kind)] loop=\(track.loop)"); fflush(stdout) }
@@ -721,8 +724,10 @@ final class PlayerController: NSObject, NSWindowDelegate, BackendDelegate, Playl
                 use(avBackend)
                 avBackend.stop()
                 showMessage("Converting video…")
+                let cancel = CancelToken()
+                conversionCancel = cancel
                 Task { @MainActor in
-                    let movie = await MediaResolver.convertedMovie(for: url, keepAlpha: t.isWebM) { [weak self] f in
+                    let movie = await MediaResolver.convertedMovie(for: url, keepAlpha: t.isWebM, cancel: cancel) { [weak self] f in
                         DispatchQueue.main.async {
                             guard let self, token == self.loadToken else { return }
                             self.showMessage("Converting video… \(Int(f * 100))%")
