@@ -8,7 +8,8 @@
 # Output: .deps/ffmpeg-bin/ffmpeg (cached; rebuilt when FFmpeg's or libvpx's version changes, or delete it).
 set -e
 cd "$(dirname "$0")/.."
-VER=9.0.2
+source "${0:A:h}/ffmpeg-source.sh"         # FFmpeg version + its checksum
+VER=$FFMPEG_VER
 OUT="$PWD/.deps/ffmpeg-bin"
 ./scripts/build-libvpx.sh
 CONFIG="$VER|libvpx $(cat "$HOME/Library/Caches/reel-ffmpeg-build/vpx-static/.config")"
@@ -22,12 +23,9 @@ DEPS="$HOME/Library/Caches/reel-ffmpeg-build"
 mkdir -p "$DEPS"
 
 
+fetch_ffmpeg "$DEPS"                           # checked against its SHA-256 every time
 cd "$DEPS"
-if [[ ! -d "ffmpeg-$VER" ]]; then
-  echo "Downloading FFmpeg $VER source from ffmpeg.org…"
-  curl -fL --progress-bar -o "ffmpeg-$VER.tar.xz" "https://ffmpeg.org/releases/ffmpeg-$VER.tar.xz"
-  tar xf "ffmpeg-$VER.tar.xz"
-fi
+[[ -d "ffmpeg-$VER" ]] || tar xf "ffmpeg-$VER.tar.xz"
 cd "ffmpeg-$VER"
 make distclean >/dev/null 2>&1 || true     # a clean configuration each time (in-tree build)
 

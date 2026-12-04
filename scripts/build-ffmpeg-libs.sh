@@ -13,7 +13,8 @@
 # (multicast TV), and HTTP streams (MPEG-TS, MJPEG cameras, internet radio).
 set -e
 cd "$(dirname "$0")/.."
-VER=9.0.2
+source "${0:A:h}/ffmpeg-source.sh"         # FFmpeg version + its checksum
+VER=$FFMPEG_VER
 OUT="$PWD/.deps/ffmpeg-shared"
 DEMUXERS=mov,matroska,webm_dash_manifest,mp3,aac,wav,aiff,flac,ogg,mpegts,avi,ivf,srt,webvtt,ass,hls,dash,rtsp,sdp,rtp,flv,live_flv,mpjpeg,mjpeg
 DECODERS=vp9,vp8,libvpx_vp9,libvpx_vp8,h264,hevc,av1,mpeg4,mpeg2video,prores,mjpeg,aac,mp3,mp3float,opus,vorbis,flac,alac,ac3,eac3,pcm_s16le,pcm_s24le,pcm_f32le,pcm_s16be,subrip,srt,ass,ssa,webvtt,movtext,text,pgssub,dvdsub,dvbsub,mp2,mp2float,aac_latm,pcm_mulaw,pcm_alaw,adpcm_g722,adpcm_g726
@@ -31,11 +32,8 @@ fi
 # FFmpeg's configure can't cope with spaces in paths, so build in a space-free cache folder.
 DEPS="$HOME/Library/Caches/reel-ffmpeg-build"
 mkdir -p "$DEPS"
-if [[ ! -d "$DEPS/ffmpeg-$VER" ]]; then
-  echo "Downloading FFmpeg $VER source from ffmpeg.org…"
-  curl -fL --progress-bar -o "$DEPS/ffmpeg-$VER.tar.xz" "https://ffmpeg.org/releases/ffmpeg-$VER.tar.xz"
-  tar -C "$DEPS" -xf "$DEPS/ffmpeg-$VER.tar.xz"
-fi
+fetch_ffmpeg "$DEPS"                           # checked against its SHA-256 every time
+[[ -d "$DEPS/ffmpeg-$VER" ]] || tar -C "$DEPS" -xf "$DEPS/ffmpeg-$VER.tar.xz"
 
 # DASH manifests are XML: parsed with the libxml2 that's part of macOS (no extra library to ship).
 # FFmpeg finds it through pkg-config; this description points only at the SDK's copy, so a Homebrew libxml2
