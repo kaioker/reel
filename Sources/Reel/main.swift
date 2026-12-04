@@ -53,7 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if let u = ProcessInfo.processInfo.environment["REEL_PLAY"] {
             if u == "first" { player.nextTrack() } else { player.panel.add(text: u, at: nil, playFirst: true) }
         }
-        let testing = ["REEL_DEBUG", "REEL_PANEL_TEST", "REEL_GESTURE_TEST", "REEL_DOT_TEST", "REEL_RESIZE_TEST", "REEL_CLICK_TEST", "REEL_HELP_TEST", "REEL_RCLICK_TEST", "REEL_FOLLOW_TEST", "REEL_SKIP_TEST", "REEL_FLASH_TEST", "REEL_IO_TEST", "REEL_FIRSTCLICK_TEST", "REEL_FIT_TEST", "REEL_ABOUT_TEST", "REEL_DISMISS_TEST", "REEL_DROP_TEST", "REEL_VOLUME_TEST", "REEL_LOOSE_TEST", "REEL_PLAYLISTS_TEST", "REEL_REELFILE_TEST", "REEL_ASK_TEST", "REEL_EXTRAS_TEST", "REEL_SUBPREF_TEST", "REEL_HW_TEST", "REEL_MENUS_TEST", "REEL_LIVE_TEST", "REEL_LISTPARSE_TEST", "REEL_LEVEL_TEST", "REEL_LOOPAUDIO_TEST", "REEL_DEMO"].contains { ProcessInfo.processInfo.environment[$0] != nil }
+        let testing = ["REEL_DEBUG", "REEL_PANEL_TEST", "REEL_GESTURE_TEST", "REEL_DOT_TEST", "REEL_RESIZE_TEST", "REEL_CLICK_TEST", "REEL_HELP_TEST", "REEL_RCLICK_TEST", "REEL_FOLLOW_TEST", "REEL_SKIP_TEST", "REEL_FLASH_TEST", "REEL_IO_TEST", "REEL_FIRSTCLICK_TEST", "REEL_FIT_TEST", "REEL_ABOUT_TEST", "REEL_DISMISS_TEST", "REEL_DROP_TEST", "REEL_VOLUME_TEST", "REEL_LOOSE_TEST", "REEL_PLAYLISTS_TEST", "REEL_REELFILE_TEST", "REEL_ASK_TEST", "REEL_EXTRAS_TEST", "REEL_SUBPREF_TEST", "REEL_HW_TEST", "REEL_MENUS_TEST", "REEL_LIVE_TEST", "REEL_LISTPARSE_TEST", "REEL_LEVEL_TEST", "REEL_LOOPAUDIO_TEST", "REEL_SAVEFAIL_TEST", "REEL_DEMO"].contains { ProcessInfo.processInfo.environment[$0] != nil }
         if !testing { NSApp.activate(ignoringOtherApps: true) }
         if let dir = ProcessInfo.processInfo.environment["REEL_DOT_TEST"] {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
@@ -794,6 +794,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                     if i == 16 { NSApp.terminate(nil) }
                 }
             }
+        }
+        if ProcessInfo.processInfo.environment["REEL_SAVEFAIL_TEST"] != nil {
+            // Saving never loses a good file. REEL_LIBRARY = a folder holding "Alpha" and "Beta".
+            let lib = Library.shared, dir = Library.folder!, fm = FileManager.default
+            var reported: [String] = []
+            NotificationCenter.default.addObserver(forName: Library.saveFailed, object: nil, queue: .main) { n in reported.append(n.userInfo?["message"] as? String ?? "?") }
+            func files() -> String {
+                ((try? fm.contentsOfDirectory(atPath: dir.path)) ?? []).filter { $0.hasSuffix(".reel") }.sorted()
+                    .map { f in "\(f) (\((try? Data(contentsOf: dir.appendingPathComponent(f)))?.count ?? -1) bytes)" }.joined(separator: ", ")
+            }
+            func id(_ n: String) -> UUID { lib.playlists.first { $0.name == n }!.id }
+            func readOnly(_ on: Bool) { try? fm.setAttributes([.posixPermissions: on ? 0o555 : 0o755], ofItemAtPath: dir.path) }
+            let steps: [(Double, () -> Void)] = [
+                (0.5, { print("start: \(files())"); readOnly(true); lib.mutate(id("Alpha")) { $0.name = "Alpha renamed" } }),
+                (1.2, { print("1. folder read-only, renamed Alpha: \(files())  · reported: \(reported.count == 1 ? "yes — \(reported[0])" : "\(reported.count) times")")
+                        lib.mutate(id("Beta")) { $0.name = "Beta" } }),
+                (1.2, { print("   saved again, same problem: reported \(reported.count) time(s) in all (once per problem)")
+                        readOnly(false); lib.mutate(id("Beta")) { $0.tracks = $0.tracks } }),
+                (1.2, { print("2. folder writable again: \(files())")
+                        let before = (try? Data(contentsOf: dir.appendingPathComponent("Beta.reel")))?.count ?? -1
+                        lib.mutateTrack(lib.playlist(id("Beta"))!.tracks[0].id) { $0.duration = .nan }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                            let after = (try? Data(contentsOf: dir.appendingPathComponent("Beta.reel")))?.count ?? -1
+                            print("3. Beta can't be encoded (a NaN length): its file \(before) → \(after) bytes · reported: \(reported.last ?? "-")")
+                            lib.mutateTrack(lib.playlist(id("Beta"))!.tracks[0].id) { $0.duration = 6 }
+                        } }),
+                (2.6, { print("4. fixed: \(files())"); readOnly(false); fflush(stdout); NSApp.terminate(nil) }),
+            ]
+            var at = 0.0
+            for (d, f) in steps { at += d; DispatchQueue.main.asyncAfter(deadline: .now() + at) { f(); fflush(stdout) } }
         }
         if ProcessInfo.processInfo.environment["REEL_LISTPARSE_TEST"] != nil {
             // M3U / PLS lists and stream links, without the network

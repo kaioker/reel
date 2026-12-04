@@ -163,10 +163,11 @@ struct PlaylistFile: Codable {
         return (Playlist(id: f.id ?? UUID(), name: name, tracks: tracks), f.position)
     }
 
-    func encoded() -> Data {
+    /// The file's bytes. Throws rather than handing back something empty that could be written over a good file.
+    func encoded() throws -> Data {
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        return (try? enc.encode(self)) ?? Data()
+        return try enc.encode(self)
     }
 }
 
@@ -177,6 +178,21 @@ struct PlaylistFile: Codable {
 final class Library {
     static let shared = Library()
     static let changed = Notification.Name("ReelLibraryChanged")
+    /// Saving failed (posted on the main thread; userInfo["message"] says why). Posted once per new problem.
+    static let saveFailed = Notification.Name("ReelLibrarySaveFailed")
+    /// The last problem reported, so the same one isn't announced on every save (cleared by a save that works).
+    private var reportedSaveError: String?
+
+    /// From the save queue: tell the main thread how the save went.
+    private func saveFinished(_ problems: [String]) {
+        DispatchQueue.main.async {
+            guard let message = problems.first else { self.reportedSaveError = nil; return }
+            if debugLog { print("SAVE FAILED: \(problems)"); fflush(stdout) }
+            guard message != self.reportedSaveError else { return }
+            self.reportedSaveError = message
+            NotificationCenter.default.post(name: Library.saveFailed, object: self, userInfo: ["message": message])
+        }
+    }
 
     private(set) var playlists: [Playlist] = []
     /// Whether a saved library was already on disk when Reel started (i.e. not a fresh install).
@@ -361,10 +377,17 @@ final class Library {
     private func saveJob() -> () -> Void {
         switch Self.store {
         case .legacy(let url):
-            let data = (try? JSONEncoder().encode(playlists.filter { !$0.isUnsaved })) ?? Data()
-            return { try? data.write(to: url, options: .atomic) }
+            let data: Data
+            do { data = try JSONEncoder().encode(playlists.filter { !$0.isUnsaved }) }
+            catch { let m = error.localizedDescription; return { self.saveFinished([m]) } }
+            return {
+                do { try data.write(to: url, options: .atomic); self.saveFinished([]) }
+                catch { self.saveFinished([error.localizedDescription]) }
+            }
         case .folder(let dir):
             var used = Set<String>(), writes: [(String, Data)] = []
+            // A playlist that can't be encoded keeps the file it already has (never replaced by nothing).
+            var problems: [String] = [], keep = Set<String>()
             for (i, p) in playlists.filter({ !$0.isUnsaved }).enumerated() {
                 var base = p.name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
                     .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -373,8 +396,13 @@ final class Library {
                 var name = base + ".reel", n = 2
                 while used.contains(name.lowercased()) { name = "\(base) \(n).reel"; n += 1 }
                 used.insert(name.lowercased())
-                fileNames[p.id] = name
-                writes.append((name, PlaylistFile(p, full: true, position: i).encoded()))
+                do {
+                    writes.append((name, try PlaylistFile(p, full: true, position: i).encoded()))
+                    fileNames[p.id] = name
+                } catch {
+                    problems.append("“\(p.name)”: \(error.localizedDescription)")
+                    if let old = fileNames[p.id] { keep.insert(old.lowercased()) }
+                }
             }
             // Renamed or deleted playlists' old files. `owned` only grows, so a save that's replaced by a newer one
             // before it runs doesn't lose track of what needs removing.
@@ -382,15 +410,27 @@ final class Library {
             let stale = owned.subtracting(used)
             return {
                 let fm = FileManager.default
-                try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+                var problems = problems
+                do { try fm.createDirectory(at: dir, withIntermediateDirectories: true) }
+                catch { self.saveFinished([error.localizedDescription]); return }
                 for (name, data) in writes {
                     let url = dir.appendingPathComponent(name)
-                    if (try? Data(contentsOf: url)) != data { try? data.write(to: url, options: .atomic) }
+                    guard (try? Data(contentsOf: url)) != data else { continue }   // unchanged
+                    // atomic: the old file stays in place until the new one is completely written
+                    do { try data.write(to: url, options: .atomic) }
+                    catch { problems.append("“\(name)”: \(error.localizedDescription)") }
                 }
-                let present = (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
-                for f in present where stale.contains(f.lastPathComponent.lowercased()) && !used.contains(f.lastPathComponent.lowercased()) {
-                    try? fm.removeItem(at: f)
+                // Old files (renamed or deleted playlists) go only once every new file is safely written; otherwise
+                // they stay, and a later save that works tidies them up (`owned` still lists them).
+                if problems.isEmpty {
+                    let present = (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+                    for f in present {
+                        let n = f.lastPathComponent.lowercased()
+                        guard stale.contains(n), !used.contains(n), !keep.contains(n) else { continue }
+                        do { try fm.removeItem(at: f) } catch { problems.append("“\(f.lastPathComponent)”: \(error.localizedDescription)") }
+                    }
                 }
+                self.saveFinished(problems)
             }
         }
     }

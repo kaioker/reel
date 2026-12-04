@@ -474,6 +474,11 @@ final class PlayerController: NSObject, NSWindowDelegate, BackendDelegate, Playl
         NotificationCenter.default.addObserver(forName: Library.changed, object: nil, queue: .main) { [weak self] _ in
             self?.updateHUDState()
         }
+        // Playlists that couldn't be saved: say so (the files on disk are left as they were)
+        NotificationCenter.default.addObserver(forName: Library.saveFailed, object: nil, queue: .main) { [weak self] n in
+            let why = n.userInfo?["message"] as? String ?? ""
+            self?.toast.show("Couldn't save your playlists — \(why)", symbol: "exclamationmark.triangle.fill", sticky: false)
+        }
     }
 
     /// On launch: start the first item of the playlist you used last (unless something already started).

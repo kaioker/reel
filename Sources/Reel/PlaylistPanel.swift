@@ -582,15 +582,17 @@ final class PlaylistPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, N
         save.message = "Drop the exported file on Reel to import it."
         save.beginSheetModal(for: window) { r in
             guard r == .OK, let url = save.url else { return }
-            try? self.exportData(p).write(to: url, options: .atomic)
+            do { try self.exportData(p).write(to: url, options: .atomic) }
+            catch {
+                let a = NSAlert(error: error)
+                a.messageText = "Couldn't export “\(p.name)”"
+                a.informativeText = error.localizedDescription
+                a.beginSheetModal(for: window)
+            }
         }
     }
 
-    func exportData(_ p: Playlist) -> Data {
-        let enc = JSONEncoder()
-        enc.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        return (try? enc.encode(PlaylistFile(p))) ?? Data()
-    }
+    func exportData(_ p: Playlist) throws -> Data { try PlaylistFile(p).encoded() }
 
     // MARK: Transport row
 
