@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 
 /// Checks GitHub for a newer release on launch (and from Reel → Check for Updates…),
 /// and can install it in place: download, swap the app bundle, relaunch.
@@ -9,7 +10,18 @@ enum Updater {
     /// True while quitting to install an update (so the saved spot resumes playing, not paused).
     static var isRelaunching = false
 
-    struct Release { var tag: String; var version: [Int]; var zipURL: URL? }
+    struct Release { var tag: String; var version: [Int]; var zipURL: URL?; var sigURL: URL? = nil }
+
+    /// The public half of Reel's release signing key (Ed25519). An update is installed only if Reel.zip.sig — made
+    /// by scripts/release-signing.swift when releasing — checks out against it. The private half never leaves the
+    /// releasing Macs' Keychains.
+    static let releasePublicKey = "bSTiU/Y6T8Xompi0J9ltUtIWyaQOp4VNdF1fZvNIJ8o="
+
+    static func signatureIsValid(_ signature: Data, for data: Data) -> Bool {
+        guard let raw = Data(base64Encoded: releasePublicKey),
+              let key = try? Curve25519.Signing.PublicKey(rawRepresentation: raw) else { return false }
+        return key.isValidSignature(signature, for: data)
+    }
 
     static var currentVersionString: String? { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String }
 
@@ -53,8 +65,10 @@ enum Updater {
         if let (data, resp) = try? await URLSession.shared.data(for: req), (resp as? HTTPURLResponse)?.statusCode == 200,
            let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let tag = obj["tag_name"] as? String {
             let assets = obj["assets"] as? [[String: Any]] ?? []
-            let zip = assets.first { ($0["name"] as? String) == "Reel.zip" }?["browser_download_url"] as? String
-            return Release(tag: tag, version: parse(tag), zipURL: zip.flatMap(URL.init(string:)))
+            func asset(_ name: String) -> URL? {
+                (assets.first { ($0["name"] as? String) == name }?["browser_download_url"] as? String).flatMap(URL.init(string:))
+            }
+            return Release(tag: tag, version: parse(tag), zipURL: asset("Reel.zip"), sigURL: asset("Reel.zip.sig"))
         }
         guard let gh else { return nil }
         let (code, tag) = await Task.detached { run(gh, ["release", "view", "--repo", repo, "--json", "tagName", "--jq", ".tagName"]) }.value
@@ -92,10 +106,12 @@ enum Updater {
 
     /// Why an update couldn't be installed (Reel is left as it was).
     enum InstallError: LocalizedError {
-        case download, unzip, notReel, wrongVersion(String), damaged, cantWrite(String), couldntStart(String)
+        case download, unzip, unsigned, badSignature, notReel, wrongVersion(String), damaged, cantWrite(String), couldntStart(String)
         var errorDescription: String? {
             switch self {
             case .download: return "The download didn't finish."
+            case .unsigned: return "The download isn't signed with Reel's release key."
+            case .badSignature: return "The download's signature doesn't match Reel's release key, so it may not be genuine."
             case .unzip: return "The download couldn't be unpacked."
             case .notReel: return "The download isn't Reel."
             case .wrongVersion(let v): return "The download is version \(v), not the one announced."
@@ -147,25 +163,25 @@ enum Updater {
     private static func prepare(_ rel: Release, in tmp: URL) throws {
         let fm = FileManager.default
         try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
-        let zip = tmp.appendingPathComponent("Reel.zip")
-        if let local = ProcessInfo.processInfo.environment["REEL_UPDATE_ZIP"] {          // tests: a zip on disk
+        let zip = tmp.appendingPathComponent("Reel.zip"), sig = tmp.appendingPathComponent("Reel.zip.sig")
+        let env = ProcessInfo.processInfo.environment
+        if let local = env["REEL_UPDATE_ZIP"] {                                         // tests: files on disk
             try fm.copyItem(at: URL(fileURLWithPath: local), to: zip)
+            if let s = env["REEL_UPDATE_SIG"] { try fm.copyItem(at: URL(fileURLWithPath: s), to: sig) }
         } else if let url = rel.zipURL {
-            let sem = DispatchSemaphore(value: 0)
-            var file: URL?
-            URLSession.shared.downloadTask(with: url) { f, r, _ in
-                if let f, (r as? HTTPURLResponse)?.statusCode == 200 {
-                    let keep = tmp.appendingPathComponent("download.zip")
-                    if (try? fm.moveItem(at: f, to: keep)) != nil { file = keep }
-                }
-                sem.signal()
-            }.resume()
-            sem.wait()
-            guard let file else { throw InstallError.download }
-            try fm.moveItem(at: file, to: zip)
+            try download(url, to: zip)
+            if let s = rel.sigURL { try? download(s, to: sig) }
         } else if let gh {
-            guard run(gh, ["release", "download", rel.tag, "--repo", repo, "--pattern", "Reel.zip", "--dir", tmp.path]).0 == 0 else { throw InstallError.download }
+            guard run(gh, ["release", "download", rel.tag, "--repo", repo, "--pattern", "Reel.zip*", "--dir", tmp.path]).0 == 0 else { throw InstallError.download }
         } else { throw InstallError.download }
+        guard fm.fileExists(atPath: zip.path) else { throw InstallError.download }
+
+        // Signed with Reel's release key? Checked before anything in the download is unpacked or run.
+        guard let text = try? String(contentsOf: sig, encoding: .utf8),
+              let signature = Data(base64Encoded: text.trimmingCharacters(in: .whitespacesAndNewlines)) else { throw InstallError.unsigned }
+        guard let bytes = try? Data(contentsOf: zip, options: .mappedIfSafe), signatureIsValid(signature, for: bytes) else {
+            throw InstallError.badSignature
+        }
 
         let unzipped = tmp.appendingPathComponent("new")
         guard run("/usr/bin/ditto", ["-x", "-k", zip.path, unzipped.path]).0 == 0 else { throw InstallError.unzip }
@@ -178,6 +194,19 @@ enum Updater {
         try? fm.removeItem(at: staged)
         guard run("/usr/bin/ditto", [app.path, staged.path]).0 == 0 else { throw InstallError.cantWrite(dir.path) }
         try check(staged, expected: rel.version)
+    }
+
+    /// Fetches `url` into `file` (on a background queue: this waits).
+    private static func download(_ url: URL, to file: URL) throws {
+        let sem = DispatchSemaphore(value: 0)
+        var failure: Error? = InstallError.download
+        URLSession.shared.downloadTask(with: url) { f, r, _ in
+            defer { sem.signal() }
+            guard let f, (r as? HTTPURLResponse)?.statusCode == 200 else { return }
+            do { try FileManager.default.moveItem(at: f, to: file); failure = nil } catch { failure = error }
+        }.resume()
+        sem.wait()
+        if let failure { throw failure }
     }
 
     /// It's Reel (same bundle identifier), the announced version, and its code signature verifies — which

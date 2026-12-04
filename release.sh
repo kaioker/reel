@@ -10,6 +10,11 @@ if [[ -n "$(git status --porcelain | grep -v ' VERSION$')" ]]; then
   echo "Commit your changes first (git status shows uncommitted files)."; exit 1
 fi
 
+# Updates are signed with Reel's release key (Keychain); without it Reel wouldn't install the release, so stop now.
+swift scripts/release-signing.swift public >/dev/null || {
+  echo "This Mac doesn't have Reel's release key. On the Mac that has it: swift scripts/release-signing.swift export <file>"
+  echo "then here: swift scripts/release-signing.swift import <file>"; exit 1; }
+
 ./build.sh
 VER=$(cat VERSION)
 TAG="v$VER"
@@ -17,6 +22,8 @@ TAG="v$VER"
 OUT=".build/release-zip"
 rm -rf "$OUT" && mkdir -p "$OUT"
 ditto -c -k --keepParent Reel.app "$OUT/Reel.zip"
+swift scripts/release-signing.swift sign "$OUT/Reel.zip"          # → Reel.zip.sig, checked by Reel before installing
+swift scripts/release-signing.swift verify "$OUT/Reel.zip"
 rm -rf Reel.app   # the zip is what ships; don't leave a second copy of Reel lying around
 
 git add VERSION
@@ -25,6 +32,6 @@ git tag "$TAG"
 git push -q
 git push -q origin "$TAG"
 
-"$GH" release create "$TAG" "$OUT/Reel.zip" --title "Reel $TAG" --latest \
+"$GH" release create "$TAG" "$OUT/Reel.zip" "$OUT/Reel.zip.sig" --title "Reel $TAG" --latest \
   --notes "Install or update: \`./install.sh\` (or download Reel.zip, unzip, and drag Reel.app to Applications)."
 echo "Published Reel $TAG"
