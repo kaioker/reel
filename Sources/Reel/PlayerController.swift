@@ -202,6 +202,15 @@ final class PlayerController: NSObject, NSWindowDelegate, BackendDelegate, Playl
         NotificationCenter.default.addObserver(forName: Library.changed, object: nil, queue: .main) { [weak self] _ in
             self?.updateHUDState()
         }
+        // Playlist files that couldn't be read at launch: say so once (they're left untouched, never overwritten)
+        let unreadable = Library.shared.unreadableFiles
+        if !unreadable.isEmpty && !Library.shared.unreadableReported {
+            Library.shared.unreadableReported = true
+            let list = unreadable.prefix(3).map { "“\($0)”" }.joined(separator: ", ") + (unreadable.count > 3 ? " and \(unreadable.count - 3) more" : "")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                self.toast.show("Couldn't read \(list) — left as \(unreadable.count == 1 ? "it is" : "they are")", symbol: "exclamationmark.triangle.fill", sticky: false)
+            }
+        }
         // Playlists that couldn't be saved: say so (the files on disk are left as they were)
         NotificationCenter.default.addObserver(forName: Library.saveFailed, object: nil, queue: .main) { [weak self] n in
             let why = n.userInfo?["message"] as? String ?? ""

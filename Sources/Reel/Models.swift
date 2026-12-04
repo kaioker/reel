@@ -216,6 +216,12 @@ final class Library {
 
     /// File names (lowercased) Reel wrote or loaded in the folder — the only ones it ever deletes or replaces.
     private var owned = Set<String>()
+    /// Playlist files in the folder that couldn't be read at launch (damaged, unreadable, from somewhere else):
+    /// left exactly as they are, and their names are never reused. Reported once (`unreadableReported`).
+    private(set) var unreadableFiles: [String] = []
+    var unreadableReported = false
+    /// The single-file library (tests) exists but couldn't be read: nothing is saved over it.
+    private var legacyReadOnly = false
     /// Each playlist's file name from the last save, for "Show in Finder".
     private var fileNames: [UUID: String] = [:]
     /// Unsaved playlists and the .reel file each was opened from (opening it again reuses it).
@@ -228,6 +234,7 @@ final class Library {
         case .legacy(let url):
             existedAtLaunch = fm.fileExists(atPath: url.path)
             if let data = try? Data(contentsOf: url), let lists = try? JSONDecoder().decode([Playlist].self, from: data) { playlists = lists }
+            else if existedAtLaunch { legacyReadOnly = true; unreadableFiles = [url.lastPathComponent] }
         case .folder(let dir):
             if fm.fileExists(atPath: dir.path) {
                 existedAtLaunch = true
@@ -235,7 +242,7 @@ final class Library {
                 var ids = Set<UUID>()
                 let files = (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
                 for f in files where f.pathExtension.lowercased() == "reel" {
-                    guard var (p, pos) = PlaylistFile.readSaved(f) else { continue }
+                    guard var (p, pos) = PlaylistFile.readSaved(f) else { unreadableFiles.append(f.lastPathComponent); continue }
                     if !ids.insert(p.id).inserted { p.id = UUID() }          // a copied file: give it its own identity
                     loaded.append((p, pos, f.lastPathComponent))
                     owned.insert(f.lastPathComponent.lowercased())
@@ -377,6 +384,7 @@ final class Library {
     private func saveJob() -> () -> Void {
         switch Self.store {
         case .legacy(let url):
+            if legacyReadOnly { return { self.saveFinished(["“\(url.lastPathComponent)” couldn't be read, so Reel won't save over it."]) } }
             let data: Data
             do { data = try JSONEncoder().encode(playlists.filter { !$0.isUnsaved }) }
             catch { let m = error.localizedDescription; return { self.saveFinished([m]) } }
@@ -385,6 +393,10 @@ final class Library {
                 catch { self.saveFinished([error.localizedDescription]) }
             }
         case .folder(let dir):
+            // Files here that Reel didn't load or write (unreadable ones, or ones added since it started) are
+            // never written over: their names are taken.
+            let present = Set(((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []).map { $0.lowercased() })
+            let notOurs = present.subtracting(owned)
             var used = Set<String>(), writes: [(String, Data)] = []
             // A playlist that can't be encoded keeps the file it already has (never replaced by nothing).
             var problems: [String] = [], keep = Set<String>()
@@ -394,7 +406,7 @@ final class Library {
                 while base.hasPrefix(".") { base.removeFirst() }
                 if base.isEmpty { base = "Playlist" }
                 var name = base + ".reel", n = 2
-                while used.contains(name.lowercased()) { name = "\(base) \(n).reel"; n += 1 }
+                while used.contains(name.lowercased()) || notOurs.contains(name.lowercased()) { name = "\(base) \(n).reel"; n += 1 }
                 used.insert(name.lowercased())
                 do {
                     writes.append((name, try PlaylistFile(p, full: true, position: i).encoded()))

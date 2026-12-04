@@ -44,6 +44,13 @@ fresh() {     # writes the playlists again before each scenario (scenarios chang
   library "$W/decoder.json" Decoder "$(track 'Two languages' "$E/Two languages.mkv" true)" "$(track HEVC "$E/HEVC 1080p.mkv" true)" "$(track alpha "$E/alpha.webm" true)"
   library "$W/subs.json" Subs "$(track 'Two languages' "$E/Two languages.mkv")" "$(track Sidecar "$E/Sidecar.mp4")" "$(track Aurora "$D/Aurora.mp4")"
   library "$W/demo.json" Demo "$(track Aurora "$D/Aurora.mp4")" "$(track 'Fractal dive' "$D/Fractal dive.mp4")" "$(track 'Deep sea' "$D/Deep sea.mp4")" "$(track 'Neon drift' "$D/Neon drift.mp4")"
+  # playlist files Reel can't read: one damaged, one nobody may open
+  [[ -d "$W/unreadable" ]] && chmod -R u+rw "$W/unreadable"
+  rm -rf "${W:?}/unreadable"; mkdir -p "$W/unreadable"
+  print -rn -- '{"format":"reel-playlist","version":2,"name":"Alpha","tracks":[]}' > "$W/unreadable/Alpha.reel"
+  print -rn -- 'not a playlist' > "$W/unreadable/Broken.reel"
+  print -rn -- '{"format":"reel-playlist","version":2,"name":"Locked","tracks":[]}' > "$W/unreadable/Locked.reel"
+  chmod 000 "$W/unreadable/Locked.reel"
   rm -rf "${W:?}/folder"; mkdir -p "$W/folder"
   for n in Alpha Beta; do
     print -r -- "{\"format\":\"reel-playlist\",\"version\":2,\"name\":\"$n\",\"tracks\":[{\"name\":\"Aurora\",\"source\":\"file://${D// /%20}/Aurora.mp4\",\"loop\":false,\"skip\":false}]}" > "$W/folder/$n.reel"
@@ -92,6 +99,9 @@ scenario gestures "$W/demo.json" "REEL_GESTURE_TEST=1|REEL_PLAY=first" \
   "click toggled play: true -> false"
 scenario volume "$W/demo.json" "REEL_VOLUME_TEST=1|REEL_PLAY=first" \
   "old saved gain 0\.50 -> shows 87%, plays at gain 0\.5000" "playing at level 65%: player gain 0\.163" "10 notches down: level 15%"
+scenario unreadable "$W/unreadable" "REEL_UNREADABLE_TEST=1" \
+  "unreadable: \[\"Broken.reel\", \"Locked.reel\"\]" "toast: 'Couldn't read" \
+  "after: .*Broken 2\.reel.*Broken\.reel \[14 bytes, mode 644\].*Locked 2\.reel.*Locked\.reel \[66 bytes, mode 0\]"
 scenario stress "$W/decoder.json" "REEL_STRESS_TEST=1" "stress: 120 actions"
 
 if (( TSAN )); then
@@ -105,6 +115,7 @@ if (( TSAN )); then
 fi
 
 defaults delete ReelTest >/dev/null 2>&1
+[[ -d "$W/unreadable" ]] && chmod -R u+rw "$W/unreadable"
 echo
 if [[ $UNIT != 0 ]]; then FAILED=(unit-tests $FAILED); fi
 if (( ${#FAILED} )); then print -P "%F{red}%B${#FAILED} failed:%b $FAILED%f ($PASS passed)"; exit 1; fi

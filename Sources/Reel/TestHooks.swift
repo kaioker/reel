@@ -789,6 +789,29 @@ extension AppDelegate {
             var at = 0.0
             for (d, f) in steps { at += d; DispatchQueue.main.asyncAfter(deadline: .now() + at) { f(); fflush(stdout) } }
         }
+        if ProcessInfo.processInfo.environment["REEL_UNREADABLE_TEST"] != nil {
+            // Playlist files Reel can't read are reported and never written over, even when a playlist takes their name.
+            let lib = Library.shared, dir = Library.folder!, fm = FileManager.default
+            func sums() -> String {
+                ((try? fm.contentsOfDirectory(atPath: dir.path)) ?? []).sorted().map { f -> String in
+                    let a = try? fm.attributesOfItem(atPath: dir.appendingPathComponent(f).path)
+                    let mode = String(((a?[.posixPermissions] as? Int) ?? 0), radix: 8)
+                    return "\(f) [\((a?[.size] as? Int) ?? -1) bytes, mode \(mode)]"
+                }.joined(separator: ", ")
+            }
+            print("loaded: \(lib.playlists.map(\.name)) · unreadable: \(lib.unreadableFiles.sorted())")
+            print("before: \(sums())")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+                print("toast: '\(self.player.toast.text)'")
+                if let a = lib.playlists.first(where: { $0.name == "Alpha" }) {
+                    lib.mutate(a.id) { $0.name = "Broken" }
+                    _ = lib.importPlaylist(named: "Locked", tracks: a.tracks)
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                    print("after: \(sums())"); fflush(stdout); NSApp.terminate(nil)
+                }
+            }
+        }
         if ProcessInfo.processInfo.environment["REEL_SAVEFAIL_TEST"] != nil {
             // Saving never loses a good file. REEL_LIBRARY = a folder holding "Alpha" and "Beta".
             let lib = Library.shared, dir = Library.folder!, fm = FileManager.default
