@@ -10,7 +10,7 @@ export REEL_SCREEN=${REEL_SCREEN:-HP} REEL_TEST_MUTE=1
 echo "Building a test build…"
 REEL_TESTING=1 swift build -c release --build-path .build/testing 2>&1 | tail -1
 scripts/make-test-media.sh "$W" >/dev/null
-cp .build/testing/release/Reel "$W/ReelBench"
+rm -f "$W/ReelBench"; cp .build/testing/release/Reel "$W/ReelBench"     # (a fresh file: see scripts/test.sh)
 defaults delete ReelBench >/dev/null 2>&1
 PID=""
 trap '[[ -n $PID ]] && kill $PID 2>/dev/null' EXIT

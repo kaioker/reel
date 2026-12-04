@@ -29,7 +29,9 @@ REEL_TESTING=1 swift build -c release --build-path .build/testing 2>&1 | tail -1
 [[ $pipestatus[1] == 0 ]] || { echo "  build failed"; exit 1; }
 scripts/make-test-media.sh "$W" | sed 's/^/  /'
 # A renamed copy: macOS keeps its settings apart ("ReelTest"), started fresh each run.
-cp .build/testing/release/Reel "$W/ReelTest"
+# (removed first: copying over a binary that has already run, in place, leaves macOS's cached signature for the
+# old one, and the new one is killed the moment it starts)
+rm -f "$W/ReelTest"; cp .build/testing/release/Reel "$W/ReelTest"
 defaults delete ReelTest >/dev/null 2>&1
 
 # Playlists for the scenarios (old single-file format: a JSON list, as REEL_LIBRARY accepts)
