@@ -92,6 +92,11 @@ scenario dropaste "$W/demo.json" "REEL_LOOSE_TEST=$W|REEL_DROP_FILES=$D/Golden h
 scenario savefail "$W/folder" "REEL_SAVEFAIL_TEST=1" \
   "1\. folder read-only, renamed Alpha: Alpha\.reel .* reported: yes" "reported 1 time\(s\)" \
   "2\. folder writable again: Alpha renamed\.reel" "4\. fixed: Alpha renamed\.reel" "!\(0 bytes\)"
+scenario gestures "$W/demo.json" "REEL_GESTURE_TEST=1|REEL_PLAY=first" \
+  "quick drag: window move calls=1" "right-drag to 75%: t=4\.[4-9] of 6\.0" "wheel 3 notches up from 50%: vol=0\.65" \
+  "click toggled play: true -> false"
+scenario volume "$W/demo.json" "REEL_VOLUME_TEST=1|REEL_PLAY=first" \
+  "old saved gain 0\.50 -> shows 87%, plays at gain 0\.5000" "playing at level 65%: player gain 0\.163" "10 notches down: level 15%"
 scenario stress "$W/decoder.json" "REEL_STRESS_TEST=1" "stress: 120 actions"
 
 if (( TSAN )); then
