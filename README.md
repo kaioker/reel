@@ -144,8 +144,25 @@ back on the same track and spot. You can also check any time with **Reel → Che
 
 ## Privacy
 
-Reel has no accounts, ads or analytics. It talks to the internet only to play the links you give it and to check
-GitHub for updates.
+Reel has no accounts, ads, analytics or crash reporting, and sends nothing about you anywhere.
+
+**What goes online.** Only what you ask for, plus the update check:
+- the links you play, paste or drop (videos, streams, `.m3u` / `.pls` lists), fetched straight from those sites;
+- YouTube videos play in YouTube's own embedded player, which works under YouTube's terms and cookies; Bilibili
+  links ask Bilibili's servers for the video; YouTube playlists can use `yt-dlp` if you have it installed;
+- when Reel starts, it asks GitHub for the newest release (nothing about you is sent), and an update you accept
+  is downloaded from GitHub and checked against Reel's release key before it's installed.
+
+**What stays on your Mac.**
+- Playlists: `~/Library/Application Support/Reel/Playlists` (one `.reel` file each).
+- Settings, where each long video was left, and your subtitle choice per video: Reel's preferences
+  (`app.reel.player`).
+- Copies Reel made of videos macOS couldn't play: `~/Library/Caches/Reel` (safe to delete).
+- A log of installed updates: `~/Library/Logs/Reel/update.log`.
+
+**Sharing playlists.** An exported `.reel` file lists each item's name and link. Files in your home folder are
+written as `~/…`, so your account name isn't in it (they open for someone with the same folders). If any links
+carry a password — a camera's address, a TV service's link — Reel asks before exporting, and can leave them out.
 
 <details>
 <summary><b>Build from source</b></summary>

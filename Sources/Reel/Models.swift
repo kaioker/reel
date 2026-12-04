@@ -141,11 +141,48 @@ struct PlaylistFile: Codable {
     var position: Int?
     var tracks: [Entry]
 
-    init(_ p: Playlist, full: Bool = false, position: Int? = nil) {
+    /// `full`: Reel's own saved copy (ids, position, whole tracks). Otherwise a file to share: files in your home
+    /// folder are written as ~/… (no account name, and they open on another Mac with the same folders), and with
+    /// `withoutSecrets` passwords and tokens are left out of links.
+    init(_ p: Playlist, full: Bool = false, position: Int? = nil, withoutSecrets: Bool = false) {
         name = p.name
         if full { id = p.id; self.position = position }
-        tracks = p.tracks.map { Entry(name: $0.displayName, source: $0.url?.absoluteString ?? $0.source, loop: $0.loop, skip: $0.isSkipped,
-                                      level: $0.levelDB, track: full ? $0 : nil) }
+        tracks = p.tracks.map { t in
+            Entry(name: t.displayName, source: full ? (t.url?.absoluteString ?? t.source) : Self.shareableSource(t, withoutSecrets: withoutSecrets),
+                  loop: t.loop, skip: t.isSkipped, level: t.levelDB, track: full ? t : nil)
+        }
+    }
+
+    // MARK: Sharing
+
+    /// Query values that are usually a password or a key (IPTV links carry username=…&password=…).
+    private static let secretQueryNames: Set<String> = ["password", "passwd", "pass", "pwd", "token", "access_token", "auth",
+                                                         "key", "apikey", "api_key", "secret", "sig", "signature", "session", "sessionid", "sid"]
+
+    /// A link with a password in it: user:password@ or a query value like the above.
+    static func hasSecrets(_ t: Track) -> Bool {
+        guard t.kind == .remote, let c = URLComponents(string: t.source) else { return false }
+        return c.password != nil || (c.queryItems ?? []).contains { secretQueryNames.contains($0.name.lowercased()) && !($0.value ?? "").isEmpty }
+    }
+
+    /// The link with those left out (the rest of it kept).
+    static func withoutSecrets(_ source: String) -> String {
+        guard var c = URLComponents(string: source) else { return source }
+        if c.password != nil { c.password = nil; c.user = nil }
+        if let q = c.queryItems {
+            let kept = q.filter { !secretQueryNames.contains($0.name.lowercased()) }
+            c.queryItems = kept.isEmpty ? nil : kept
+        }
+        return c.string ?? source
+    }
+
+    private static func shareableSource(_ t: Track, withoutSecrets: Bool) -> String {
+        let source = t.url?.absoluteString ?? t.source
+        if t.kind == .local, let u = t.url {
+            let home = FileManager.default.homeDirectoryForCurrentUser.path
+            return u.path.hasPrefix(home + "/") ? "~" + u.path.dropFirst(home.count) : u.path
+        }
+        return withoutSecrets && hasSecrets(t) ? Self.withoutSecrets(source) : source
     }
 
     /// Reads the current format, or the earlier one that stored whole tracks.

@@ -576,13 +576,30 @@ final class PlaylistPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, N
 
     func export(_ id: UUID) {
         guard let p = Library.shared.playlist(id), let window else { return }
+        // Passwords in links (a camera's address, a TV service's link): ask before they go into a file to share.
+        let withSecrets = p.tracks.filter(PlaylistFile.hasSecrets).count
+        guard withSecrets > 0 else { save(p, withoutSecrets: false, in: window); return }
+        let a = NSAlert()
+        a.messageText = withSecrets == 1 ? "“\(p.name)” has a password in one of its links"
+                                         : "“\(p.name)” has passwords in \(withSecrets) of its links"
+        a.informativeText = "For example a camera's address or a TV service's link. Anyone you give the exported file to could use them."
+        a.addButton(withTitle: "Leave Them Out")
+        a.addButton(withTitle: "Include Them")
+        a.addButton(withTitle: "Cancel")
+        a.beginSheetModal(for: window) { r in
+            guard r != .alertThirdButtonReturn else { return }
+            DispatchQueue.main.async { self.save(p, withoutSecrets: r == .alertFirstButtonReturn, in: window) }
+        }
+    }
+
+    private func save(_ p: Playlist, withoutSecrets: Bool, in window: NSWindow) {
         let save = NSSavePanel()
         save.nameFieldStringValue = p.name.replacingOccurrences(of: "/", with: "-") + ".reel"
         save.allowedContentTypes = [.reelPlaylist]
         save.message = "Drop the exported file on Reel to import it."
         save.beginSheetModal(for: window) { r in
             guard r == .OK, let url = save.url else { return }
-            do { try self.exportData(p).write(to: url, options: .atomic) }
+            do { try self.exportData(p, withoutSecrets: withoutSecrets).write(to: url, options: .atomic) }
             catch {
                 let a = NSAlert(error: error)
                 a.messageText = "Couldn't export “\(p.name)”"
@@ -592,7 +609,7 @@ final class PlaylistPanel: NSView, NSTableViewDataSource, NSTableViewDelegate, N
         }
     }
 
-    func exportData(_ p: Playlist) throws -> Data { try PlaylistFile(p).encoded() }
+    func exportData(_ p: Playlist, withoutSecrets: Bool = false) throws -> Data { try PlaylistFile(p, withoutSecrets: withoutSecrets).encoded() }
 
     // MARK: Transport row
 

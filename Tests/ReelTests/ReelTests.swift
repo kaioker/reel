@@ -179,3 +179,40 @@ import Testing
         #expect(Subprocess.run("/nonexistent/tool", [], timeout: 5).ending == .couldntStart)
     }
 }
+
+@Suite("Sharing playlists") struct Sharing {
+    func t(_ k: TrackKind, _ s: String) -> Track { Track(kind: k, source: s, autoTitle: "x") }
+
+    @Test func findsPasswordsInLinks() {
+        #expect(PlaylistFile.hasSecrets(t(.remote, "rtsp://admin:hunter2@cam.local/stream1")))
+        #expect(PlaylistFile.hasSecrets(t(.remote, "http://iptv.example/get.php?username=me&password=s3cret&type=m3u_plus")))
+        #expect(PlaylistFile.hasSecrets(t(.remote, "https://cdn.example/live.m3u8?token=abc123")))
+        #expect(!PlaylistFile.hasSecrets(t(.remote, "rtsp://admin@cam.local/stream1")))          // a user name alone
+        #expect(!PlaylistFile.hasSecrets(t(.remote, "https://x.example/a.mp4?quality=hd")))
+        #expect(!PlaylistFile.hasSecrets(t(.local, "file:///Users/a/password=1.mp4")))
+    }
+
+    @Test func leavesThemOutAndKeepsTheRest() {
+        #expect(PlaylistFile.withoutSecrets("rtsp://admin:hunter2@cam.local:554/stream1") == "rtsp://cam.local:554/stream1")
+        #expect(PlaylistFile.withoutSecrets("http://iptv.example/get.php?username=me&password=s3cret&type=m3u_plus")
+                == "http://iptv.example/get.php?username=me&type=m3u_plus")
+        #expect(PlaylistFile.withoutSecrets("https://cdn.example/live.m3u8?token=abc") == "https://cdn.example/live.m3u8")
+    }
+
+    @Test func exportsHomeFilesAsTildePathsAndSecretsOnlyWhenAsked() throws {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let p = Playlist(name: "Mix", tracks: [t(.local, URL(fileURLWithPath: home + "/Movies/My clip.mp4").absoluteString),
+                                               t(.remote, "rtsp://admin:hunter2@cam.local/1")])
+        let shared = PlaylistFile(p), stripped = PlaylistFile(p, withoutSecrets: true), own = PlaylistFile(p, full: true)
+        #expect(shared.tracks[0].source == "~/Movies/My clip.mp4" && shared.tracks[0].track == nil)
+        #expect(shared.tracks[1].source == "rtsp://admin:hunter2@cam.local/1")                // included when chosen
+        #expect(stripped.tracks[1].source == "rtsp://cam.local/1")
+        #expect(own.tracks[0].source.hasPrefix("file://") && own.tracks[0].track != nil)       // Reel's own copy: unchanged
+        // and a ~/ path comes back as the same file
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("share-\(UUID()).reel")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try shared.encoded().write(to: url)
+        let back = try #require(PlaylistFile.readNamed(url)).1
+        #expect(back[0].kind == .local && back[0].url?.path == home + "/Movies/My clip.mp4")
+    }
+}
