@@ -17,6 +17,8 @@ let package = Package(
     platforms: [.macOS(.v13)],
     targets: [
         .systemLibrary(name: "CFFmpeg", path: "Sources/CFFmpeg"),
+        // Swaps the installed app for the update in one step (shipped in Reel.app/Contents/Helpers)
+        .executableTarget(name: "reel-swap", path: "Sources/ReelSwap"),
         .executableTarget(
             name: "Reel",
             dependencies: ["CFFmpeg"],

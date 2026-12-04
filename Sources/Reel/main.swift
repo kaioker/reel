@@ -43,7 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
            !env.keys.contains(where: { $0.hasPrefix("REEL_") }) || env["REEL_STARTUP_UPDATE_TEST"] != nil {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
                 // a rolled-back update is reported instead of being offered again straight away
-                if Updater.reportFailedUpdate(window: self.player.window) { return }
+                if Updater.finishUpdate(window: self.player.window) { return }
                 Task { @MainActor in await Updater.check(interactive: false, window: self.player.window) }
             }
         }

@@ -126,6 +126,10 @@ enum Updater {
     private static var resultFile: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Reel/update-failed.txt")
     }
+    /// Written just before quitting to update (the version being installed); the next launch checks it took.
+    private static var pendingFile: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Reel/update-pending.txt")
+    }
     private static var logFile: URL {
         FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0].appendingPathComponent("Logs/Reel/update.log")
     }
@@ -145,6 +149,8 @@ enum Updater {
             // the version exactly as the staged app writes it ("26.49.01", leading zero and all): the helper
             // compares it as text once the app is in place
             guard let staged = shortVersion(of: staged) else { throw InstallError.notReel }
+            try? FileManager.default.createDirectory(at: pendingFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? staged.write(to: pendingFile, atomically: true, encoding: .utf8)
             try startSwap(version: staged, tmp: tmp)
         } catch {
             try? FileManager.default.removeItem(at: staged)
@@ -231,12 +237,35 @@ enum Updater {
         try? FileManager.default.createDirectory(at: logFile.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? FileManager.default.createDirectory(at: resultFile.deletingLastPathComponent(), withIntermediateDirectories: true)
         let script = #"""
-        pid=$1 target=$2 staged=$3 previous=$4 version=$5 result=$6 tmp=$7 relaunch=$8 testBreak=$9
+        pid=$1 target=$2 staged=$3 previous=$4 version=$5 result=$6 tmp=$7 relaunch=$8 testBreak=$9 swap=${10}
         say() { print -r -- "$(date '+%F %T') $*" >> "$LOG" }
         fail() { say "FAILED: $1"; print -r -- "$1" > "$result" }
+        ok() { [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$target/Contents/Info.plist" 2>/dev/null)" == "$version" ]] \
+               && /usr/bin/codesign --verify --deep --strict "$target" 2>>"$LOG" }
         say "updating to $version: waiting for Reel ($pid) to quit"
         for i in {1..300}; do kill -0 $pid 2>/dev/null || break; sleep 0.2; done
         if kill -0 $pid 2>/dev/null; then fail "Reel didn't quit."; rm -rf "$staged" "$tmp"; exit 1; fi
+        if [[ -x "$swap" ]]; then
+          # One step: the installed app and the staged one change places, so the app is always one or the other,
+          # even if this is cut off. Checked in place; a second swap puts the old one back.
+          [[ $testBreak == 1 ]] && rm -f "$staged/Contents/MacOS/Reel"
+          if ! "$swap" "$staged" "$target" 2>>"$LOG"; then
+            fail "The new version couldn't be put in place."; rm -rf "$staged" "$tmp"
+            [[ $relaunch == 1 ]] && /usr/bin/open "$target"; exit 1
+          fi
+          if ok; then
+            /usr/bin/xattr -dr com.apple.quarantine "$target" 2>/dev/null
+            rm -rf "$staged"; rm -f "$result"; say "installed $version"
+          elif "$swap" "$staged" "$target" 2>>"$LOG"; then
+            rm -rf "$staged"; fail "The new version didn't check out once in place, so the previous one was put back."
+          else
+            fail "The new version didn't check out, and the previous one couldn't be put back: it's at $staged"
+          fi
+          rm -rf "$tmp"
+          [[ $relaunch == 1 ]] && /usr/bin/open "$target"
+          exit 0
+        fi
+        # (an app without the swap helper: two renames)
         rm -rf "$previous"
         if ! mv "$target" "$previous"; then
           fail "The old version couldn't be moved aside."; rm -rf "$staged" "$tmp"
@@ -261,19 +290,42 @@ enum Updater {
         let env = ProcessInfo.processInfo.environment
         p.arguments = ["-c", script, "reel-update", String(ProcessInfo.processInfo.processIdentifier), target.path, staged.path,
                        previous.path, version, resultFile.path, tmp.path, env["REEL_UPDATE_NOOPEN"] == nil ? "1" : "0",
-                       env["REEL_UPDATE_BREAK"] == nil ? "0" : "1"]
+                       env["REEL_UPDATE_BREAK"] == nil ? "0" : "1", swapHelper(in: tmp)]
         p.environment = ["LOG": logFile.path, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
         do { try p.run() } catch { throw InstallError.couldntStart(error.localizedDescription) }
     }
 
-    /// At launch: if the last update had to be rolled back, say so (once).
+    /// A copy of reel-swap (in this app's Helpers) next to the download, so the helper script can still run it
+    /// once the apps have changed places. "" when this app doesn't have one (the script then uses two renames).
+    private static func swapHelper(in tmp: URL) -> String {
+        let mine = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/reel-swap")
+        let copy = tmp.appendingPathComponent("reel-swap")
+        guard (try? FileManager.default.copyItem(at: mine, to: copy)) != nil else { return "" }
+        return copy.path
+    }
+
+    /// At launch, after an update: tidy up anything left beside the app, and if the update was rolled back or cut
+    /// off before it finished, say so (once). True if something was reported.
     @MainActor @discardableResult
-    static func reportFailedUpdate(window: NSWindow?) -> Bool {
-        guard let why = try? String(contentsOf: resultFile, encoding: .utf8) else { return false }
-        try? FileManager.default.removeItem(at: resultFile)
-        alert("The last update couldn't be installed.", why.trimmingCharacters(in: .whitespacesAndNewlines)
-              + " You're still on v\(currentVersionString ?? "?").", window: window)
-        return true
+    static func finishUpdate(window: NSWindow?) -> Bool {
+        let fm = FileManager.default
+        for leftover in [staged, previous] where leftover.path != Bundle.main.bundleURL.path && fm.fileExists(atPath: leftover.path) {
+            try? fm.removeItem(at: leftover)
+        }
+        let pending = (try? String(contentsOf: pendingFile, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
+        try? fm.removeItem(at: pendingFile)
+        if let why = try? String(contentsOf: resultFile, encoding: .utf8) {
+            try? fm.removeItem(at: resultFile)
+            alert("The last update couldn't be installed.", why.trimmingCharacters(in: .whitespacesAndNewlines)
+                  + " You're still on v\(currentVersionString ?? "?").", window: window)
+            return true
+        }
+        if let pending, !pending.isEmpty, pending != currentVersionString {
+            alert("The update to v\(pending) didn't finish.", "It was cut off before it was done (Reel didn't quit, or the Mac "
+                  + "restarted). You're still on v\(currentVersionString ?? "?"); it'll be offered again.", window: window)
+            return true
+        }
+        return false
     }
 
     @MainActor

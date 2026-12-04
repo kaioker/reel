@@ -276,7 +276,7 @@ extension AppDelegate {
         }
         if let mode = ProcessInfo.processInfo.environment["REEL_UPDATE_TEST"] {
             // "report": what the next launch says after a rolled-back update
-            if mode == "report" { if !Updater.reportFailedUpdate(window: nil) { print("nothing to report"); NSApp.terminate(nil) } }
+            if mode == "report" { if !Updater.finishUpdate(window: nil) { print("nothing to report"); NSApp.terminate(nil) } }
             else { Task { @MainActor in
                 let cur = Updater.currentVersionString ?? "none"
                 guard let rel = await Updater.latest() else { print("lookup failed"); fflush(stdout); NSApp.terminate(nil); return }

@@ -39,6 +39,11 @@ cp Design/ReelPlaylist.icns "$APP/Contents/Resources/ReelPlaylist.icns" 2>/dev/n
 cp THIRD_PARTY_NOTICES.md "$APP/Contents/Resources/"
 cp -R licenses "$APP/Contents/Resources/"          # full license texts (LGPL, libvpx BSD + patent grant)
 
+# The updater's helper that swaps the old app for the new one in a single step
+mkdir -p "$APP/Contents/Helpers"
+cp .build/release/reel-swap "$APP/Contents/Helpers/reel-swap"
+sign "$APP/Contents/Helpers/reel-swap"
+
 # Bundled ffmpeg (transparent WebM + converting videos macOS can't decode) — so nothing needs installing.
 # Built once from FFmpeg's official source and cached in .deps/ (see scripts/build-ffmpeg.sh).
 ./scripts/build-ffmpeg.sh      # no-op unless it's missing or FFmpeg / libvpx changed
