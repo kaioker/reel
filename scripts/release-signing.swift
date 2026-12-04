@@ -6,10 +6,14 @@
 //
 //   swift scripts/release-signing.swift create          make the key (once, ever) and print its public half
 //   swift scripts/release-signing.swift public          print the public half (goes in Updater.swift)
-//   swift scripts/release-signing.swift sign <file>     write <file>.sig (release.sh does this)
-//   swift scripts/release-signing.swift verify <file>   check <file>.sig against the public key in Updater.swift
+//   swift scripts/release-signing.swift sign <file>     write <file>.sig and <file>.p256.sig (release.sh does this)
+//   swift scripts/release-signing.swift verify <file>   check both against the public keys in Updater.swift / install.sh
+//   swift scripts/release-signing.swift public-p256     print the P-256 public key (goes in install.sh)
 //   swift scripts/release-signing.swift export <file>   write the private key to a file, to move it to another Mac
 //   swift scripts/release-signing.swift import <file>   store a key exported on another Mac (then delete the file)
+//
+// install.sh can't check Ed25519 (macOS's own openssl, LibreSSL 3.3, doesn't do it), so releases are also signed
+// with a P-256 key that's derived from the same secret (HKDF) — one key to keep, copy and back up.
 //
 // Keep a backup (export it into your password manager): without the key, no further update can be installed
 // automatically — everyone would have to download the next version by hand.
@@ -53,6 +57,23 @@ func store(_ key: Curve25519.Signing.PrivateKey) {
     }
 }
 
+/// The P-256 key install.sh checks against, derived from the release key (nothing more to store or copy).
+func derivedP256(_ k: Curve25519.Signing.PrivateKey) -> P256.Signing.PrivateKey {
+    for n in 0..<64 {   // a derived number that isn't a valid P-256 key is vanishingly rare; try the next one
+        let raw = HKDF<SHA256>.deriveKey(inputKeyMaterial: SymmetricKey(data: k.rawRepresentation), salt: Data("Reel".utf8),
+                                         info: Data("install.sh P-256 #\(n)".utf8), outputByteCount: 32)
+        if let p = try? P256.Signing.PrivateKey(rawRepresentation: raw.withUnsafeBytes { Data($0) }) { return p }
+    }
+    die("couldn't derive the P-256 key")
+}
+
+/// The P-256 public key in install.sh (PEM), checked with openssl.
+func installShPEM() -> String? {
+    guard let src = try? String(contentsOf: here.appendingPathComponent("../install.sh"), encoding: .utf8),
+          let r = src.range(of: #"-----BEGIN PUBLIC KEY-----[\s\S]*?-----END PUBLIC KEY-----"#, options: .regularExpression) else { return nil }
+    return String(src[r])
+}
+
 /// The public key Updater.swift checks updates against.
 func builtInPublicKey() -> Curve25519.Signing.PublicKey? {
     guard let src = try? String(contentsOf: here.appendingPathComponent("../Sources/Reel/Updater.swift"), encoding: .utf8),
@@ -79,16 +100,38 @@ case "sign":
     if let pub = builtInPublicKey(), pub.rawRepresentation != k.publicKey.rawRepresentation {
         die("This Mac's release key isn't the one Updater.swift trusts.")
     }
+    if let pem = installShPEM(), pem != derivedP256(k).publicKey.pemRepresentation { die("install.sh's public key doesn't match this Mac's release key.") }
     guard let data = FileManager.default.contents(atPath: path) else { die("can't read \(path)") }
     let sig = try k.signature(for: data)
     try sig.base64EncodedString().write(toFile: path + ".sig", atomically: true, encoding: .utf8)
-    print("signed \(path) → \(path).sig")
+    let p256 = try derivedP256(k).signature(for: data)        // ECDSA over SHA-256, DER, for openssl
+    try p256.derRepresentation.base64EncodedString().write(toFile: path + ".p256.sig", atomically: true, encoding: .utf8)
+    print("signed \(path) → \(path).sig, \(path).p256.sig")
 case "verify":
     guard let path = args.dropFirst().first, let data = FileManager.default.contents(atPath: path),
           let sigText = try? String(contentsOfFile: path + ".sig", encoding: .utf8),
           let sig = Data(base64Encoded: sigText.trimmingCharacters(in: .whitespacesAndNewlines)) else { die("usage: verify <file> (with <file>.sig beside it)") }
     guard let pub = builtInPublicKey() else { die("no releasePublicKey in Updater.swift") }
-    if pub.isValidSignature(sig, for: data) { print("good signature") } else { die("BAD signature") }
+    guard pub.isValidSignature(sig, for: data) else { die("BAD signature (Ed25519, what Reel checks)") }
+    // the P-256 one, the way install.sh checks it: macOS's own openssl and the key written in install.sh
+    guard let pem = installShPEM() else { die("no public key in install.sh") }
+    guard let p256Text = try? String(contentsOfFile: path + ".p256.sig", encoding: .utf8),
+          let der = Data(base64Encoded: p256Text.trimmingCharacters(in: .whitespacesAndNewlines)) else { die("no \(path).p256.sig") }
+    let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("reel-verify-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: tmp) }
+    try pem.write(to: tmp.appendingPathComponent("key.pem"), atomically: true, encoding: .utf8)
+    try der.write(to: tmp.appendingPathComponent("sig.der"))
+    let o = Process()
+    o.executableURL = URL(fileURLWithPath: "/usr/bin/openssl")
+    o.arguments = ["dgst", "-sha256", "-verify", tmp.appendingPathComponent("key.pem").path, "-signature", tmp.appendingPathComponent("sig.der").path, path]
+    o.standardOutput = FileHandle.nullDevice; o.standardError = FileHandle.nullDevice
+    try o.run(); o.waitUntilExit()
+    guard o.terminationStatus == 0 else { die("BAD signature (P-256, what install.sh checks)") }
+    print("good signatures (Ed25519 for Reel, P-256 for install.sh)")
+case "public-p256":
+    guard let k = storedKey() else { die("No release key in this Mac's Keychain.") }
+    print(derivedP256(k).publicKey.pemRepresentation)
 case "export":
     guard let path = args.dropFirst().first else { die("usage: export <file>") }
     guard let k = storedKey() else { die("No release key in this Mac's Keychain.") }
@@ -105,5 +148,5 @@ case "import":
     store(k)
     print("Imported Reel's release key into this Mac's Keychain. You can delete \(path) now.")
 default:
-    die("usage: release-signing.swift create | public | sign <file> | verify <file> | export <file> | import <file>")
+    die("usage: release-signing.swift create | public | public-p256 | sign <file> | verify <file> | export <file> | import <file>")
 }

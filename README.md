@@ -170,7 +170,9 @@ Versions are numbered `vYY.WW.NN`: year, week of the year, then the build number
 `v26.51.12` is the twelfth build in week 51 of 2026.
 
 **Signed updates.** Each release's `Reel.zip` is signed with Reel's release key (Ed25519), and Reel installs an
-update only if that signature checks out against the public key built into it (`Sources/Reel/Updater.swift`). The
+update only if that signature checks out against the public key built into it (`Sources/Reel/Updater.swift`).
+`install.sh` checks a second signature, P-256 (derived from the same key), with macOS's own `openssl`, since
+that can't check Ed25519; neither replaces what's installed until the new copy has passed every check. The
 private key lives in the login Keychain of each Mac that releases; `release.sh` won't publish without it.
 `swift scripts/release-signing.swift export <file>` / `import <file>` move it to another Mac. Forks building their
 own releases need their own key (`create`) and its public half in `Updater.swift`.

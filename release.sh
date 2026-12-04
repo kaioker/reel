@@ -22,7 +22,7 @@ TAG="v$VER"
 OUT=".build/release-zip"
 rm -rf "$OUT" && mkdir -p "$OUT"
 ditto -c -k --keepParent Reel.app "$OUT/Reel.zip"
-swift scripts/release-signing.swift sign "$OUT/Reel.zip"          # → Reel.zip.sig, checked by Reel before installing
+swift scripts/release-signing.swift sign "$OUT/Reel.zip"          # → Reel.zip.sig (Reel checks it), Reel.zip.p256.sig (install.sh)
 swift scripts/release-signing.swift verify "$OUT/Reel.zip"
 rm -rf Reel.app   # the zip is what ships; don't leave a second copy of Reel lying around
 
@@ -32,6 +32,6 @@ git tag "$TAG"
 git push -q
 git push -q origin "$TAG"
 
-"$GH" release create "$TAG" "$OUT/Reel.zip" "$OUT/Reel.zip.sig" --title "Reel $TAG" --latest \
+"$GH" release create "$TAG" "$OUT/Reel.zip" "$OUT/Reel.zip.sig" "$OUT/Reel.zip.p256.sig" --title "Reel $TAG" --latest \
   --notes "Install or update: \`./install.sh\` (or download Reel.zip, unzip, and drag Reel.app to Applications)."
 echo "Published Reel $TAG"
