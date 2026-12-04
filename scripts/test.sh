@@ -24,12 +24,12 @@ swift test > "$W/logs/unit.log" 2>&1; UNIT=$?
 grep -E "✘|Test run with" "$W/logs/unit.log" | sed 's/^/  /'
 [[ $UNIT == 0 ]] || echo "  (output: $W/logs/unit.log)"
 
-print -P "\n%BBuilding%b"
-swift build -c release 2>&1 | tail -1 | sed 's/^/  /'
+print -P "\n%BBuilding%b (a test build: the scenarios and test switches are only in these)"
+REEL_TESTING=1 swift build -c release --build-path .build/testing 2>&1 | tail -1 | sed 's/^/  /'
 [[ $pipestatus[1] == 0 ]] || { echo "  build failed"; exit 1; }
 scripts/make-test-media.sh "$W" | sed 's/^/  /'
 # A renamed copy: macOS keeps its settings apart ("ReelTest"), started fresh each run.
-cp .build/release/Reel "$W/ReelTest"
+cp .build/testing/release/Reel "$W/ReelTest"
 defaults delete ReelTest >/dev/null 2>&1
 
 # Playlists for the scenarios (old single-file format: a JSON list, as REEL_LIBRARY accepts)
@@ -122,9 +122,9 @@ scenario stress "$W/decoder.json" "REEL_STRESS_TEST=1" "stress: 120 actions"
 
 if (( TSAN )); then
   print -P "\n%BThread Sanitizer%b (stress scenario)"
-  swift build -c debug --sanitize=thread 2>&1 | tail -1 | sed 's/^/  /'
+  REEL_TESTING=1 swift build -c debug --sanitize=thread --build-path .build/testing-tsan 2>&1 | tail -1 | sed 's/^/  /'
   fresh
-  TSAN_OPTIONS=halt_on_error=0 REEL_LIBRARY="$W/decoder.json" REEL_STRESS_TEST=1 .build/debug/Reel > "$W/logs/tsan.log" 2>&1
+  TSAN_OPTIONS=halt_on_error=0 REEL_LIBRARY="$W/decoder.json" REEL_STRESS_TEST=1 .build/testing-tsan/debug/Reel > "$W/logs/tsan.log" 2>&1
   n=$(grep -c "WARNING: ThreadSanitizer" "$W/logs/tsan.log")
   if [[ $n == 0 ]] && grep -q "stress: 120 actions" "$W/logs/tsan.log"; then print -P "  %F{green}no data races%f"; (( PASS++ ))
   else print -P "  %F{red}$n data race report(s)%f (output: $W/logs/tsan.log)"; FAILED+=tsan; fi

@@ -284,10 +284,10 @@ final class SampleBufferView: NSView {
 // MARK: - Decode session (one per file; runs on its own thread)
 
 /// REEL_SEEKFAIL_TEST: every seek is refused, as some files and streams do.
-private let refuseSeeksForTests = ProcessInfo.processInfo.environment["REEL_SEEKFAIL_TEST"] != nil
+private let refuseSeeksForTests = TestEnv["REEL_SEEKFAIL_TEST"] != nil
 
 /// Tests and REEL_DEBUG: note the loudest sample going out (checks a track's level really amplifies).
-private let measurePeak = debugLog || ["REEL_LEVEL_TEST", "REEL_LOOPAUDIO_TEST"].contains { ProcessInfo.processInfo.environment[$0] != nil }
+private let measurePeak = debugLog || ["REEL_LEVEL_TEST", "REEL_LOOPAUDIO_TEST"].contains { TestEnv[$0] != nil }
 
 /// Lets FFmpeg's blocking network calls give up: when the session is stopped, or a connection goes quiet.
 private func ffInterrupt(_ opaque: UnsafeMutableRawPointer?) -> Int32 {

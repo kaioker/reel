@@ -7,6 +7,7 @@ import VideoToolbox
 /// Reel's built-in tests: each REEL_…_TEST environment variable drives the real app through one scenario and
 /// prints what happened (scripts/test.sh runs the important ones and checks the output). Kept out of the launch
 /// code; called once, at the end of applicationDidFinishLaunching.
+#if REEL_TESTING
 extension AppDelegate {
     @MainActor func runTestHooks() {
         if let dir = ProcessInfo.processInfo.environment["REEL_DOT_TEST"] {
@@ -1409,3 +1410,8 @@ extension AppDelegate {
         }
     }
 }
+#else
+extension AppDelegate {
+    func runTestHooks() {}      // production builds have no test scenarios
+}
+#endif

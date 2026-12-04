@@ -14,8 +14,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         Updater.willRelaunch = { [weak self] in self?.player.saveResumePoint(forUpdate: true) }
         showWelcomeIfFreshInstall()
         player = PlayerController()
-        if ProcessInfo.processInfo.environment["REEL_TEST_MUTE"] != nil { player.debugMuteOutputs() }   // scripts/test.sh
-        if ProcessInfo.processInfo.environment["REEL_SCREEN"] != nil { player.debugPlaceOnTestScreen() }
+        if TestEnv["REEL_TEST_MUTE"] != nil { player.debugMuteOutputs() }   // scripts/test.sh
+        if TestEnv["REEL_SCREEN"] != nil { player.debugPlaceOnTestScreen() }
         // Speed / Audio Track / Subtitles fill themselves in each time the menu opens
         if let m = playbackMenu {
             let at = (m.items.firstIndex { $0.action == #selector(PlayerController.menuNextFrame(_:)) } ?? m.items.count)
@@ -27,18 +27,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         player.showWindow()
         // Hotkeys while the mouse is over Reel, even when another app is active (needs Accessibility).
         hoverHotkeys = HoverHotkeys(player: player)
-        let testingLaunch = ProcessInfo.processInfo.environment.keys.contains(where: { $0.hasPrefix("REEL_") && $0 != "REEL_DEBUG" })
+        let testingLaunch = TestEnv.values.keys.contains(where: { $0.hasPrefix("REEL_") && $0 != "REEL_DEBUG" })
         // Never chosen either way: wait quietly, since allowing Reel in Accessibility switches it on.
         let hoverUnset = UserDefaults.standard.object(forKey: "hoverHotkeys") == nil
-        if (Prefs.hoverHotkeys || hoverUnset) && (!testingLaunch || ProcessInfo.processInfo.environment["REEL_HOVER_INSTALL_TEST"] != nil
-                                                    || ProcessInfo.processInfo.environment["REEL_HOVER_LIVE_TEST"] != nil
-                                                    || ProcessInfo.processInfo.environment["REEL_CMDKEY_TEST"] != nil) {
+        if (Prefs.hoverHotkeys || hoverUnset) && (!testingLaunch || TestEnv["REEL_HOVER_INSTALL_TEST"] != nil
+                                                    || TestEnv["REEL_HOVER_LIVE_TEST"] != nil
+                                                    || TestEnv["REEL_CMDKEY_TEST"] != nil) {
             hoverHotkeys?.start()
             if !hoverUnset && !HoverHotkeys.isTrusted { noteHoverPermissionMissing() }
         }
         if !pendingOpen.isEmpty { player.open(files: pendingOpen); pendingOpen = [] }
         // REEL_PLAY="<url or path>" adds it to the shown playlist and plays it (handy from a terminal)
-        let env = ProcessInfo.processInfo.environment
+        let env = TestEnv.values
         if Bundle.main.bundleURL.pathExtension == "app",
            !env.keys.contains(where: { $0.hasPrefix("REEL_") }) || env["REEL_STARTUP_UPDATE_TEST"] != nil {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
@@ -53,10 +53,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 if !self.player.resumeIfSaved() { self.player.autoplayLastPlaylist() }
             }
         }
-        if let u = ProcessInfo.processInfo.environment["REEL_PLAY"] {
+        if let u = TestEnv["REEL_PLAY"] {
             if u == "first" { player.nextTrack() } else { player.panel.add(text: u, at: nil, playFirst: true) }
         }
-        let testing = ["REEL_DEBUG", "REEL_PANEL_TEST", "REEL_GESTURE_TEST", "REEL_DOT_TEST", "REEL_RESIZE_TEST", "REEL_CLICK_TEST", "REEL_HELP_TEST", "REEL_RCLICK_TEST", "REEL_FOLLOW_TEST", "REEL_SKIP_TEST", "REEL_FLASH_TEST", "REEL_IO_TEST", "REEL_FIRSTCLICK_TEST", "REEL_FIT_TEST", "REEL_ABOUT_TEST", "REEL_DISMISS_TEST", "REEL_DROP_TEST", "REEL_VOLUME_TEST", "REEL_LOOSE_TEST", "REEL_PLAYLISTS_TEST", "REEL_REELFILE_TEST", "REEL_ASK_TEST", "REEL_EXTRAS_TEST", "REEL_SUBPREF_TEST", "REEL_HW_TEST", "REEL_MENUS_TEST", "REEL_LIVE_TEST", "REEL_LISTPARSE_TEST", "REEL_LEVEL_TEST", "REEL_LOOPAUDIO_TEST", "REEL_SAVEFAIL_TEST", "REEL_STRESS_TEST", "REEL_SEEKFAIL_TEST", "REEL_UNREADABLE_TEST", "REEL_WHITELIST_TEST", "REEL_DEMO"].contains { ProcessInfo.processInfo.environment[$0] != nil }
+        let testing = ["REEL_DEBUG", "REEL_PANEL_TEST", "REEL_GESTURE_TEST", "REEL_DOT_TEST", "REEL_RESIZE_TEST", "REEL_CLICK_TEST", "REEL_HELP_TEST", "REEL_RCLICK_TEST", "REEL_FOLLOW_TEST", "REEL_SKIP_TEST", "REEL_FLASH_TEST", "REEL_IO_TEST", "REEL_FIRSTCLICK_TEST", "REEL_FIT_TEST", "REEL_ABOUT_TEST", "REEL_DISMISS_TEST", "REEL_DROP_TEST", "REEL_VOLUME_TEST", "REEL_LOOSE_TEST", "REEL_PLAYLISTS_TEST", "REEL_REELFILE_TEST", "REEL_ASK_TEST", "REEL_EXTRAS_TEST", "REEL_SUBPREF_TEST", "REEL_HW_TEST", "REEL_MENUS_TEST", "REEL_LIVE_TEST", "REEL_LISTPARSE_TEST", "REEL_LEVEL_TEST", "REEL_LOOPAUDIO_TEST", "REEL_SAVEFAIL_TEST", "REEL_STRESS_TEST", "REEL_SEEKFAIL_TEST", "REEL_UNREADABLE_TEST", "REEL_WHITELIST_TEST", "REEL_DEMO"].contains { TestEnv[$0] != nil }
         if !testing { NSApp.activate(ignoringOtherApps: true) }
         runTestHooks()   // REEL_…_TEST scenarios (TestHooks.swift)
     }
@@ -72,7 +72,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// library or window position) never see it, even right after updating to this version.
     private func showWelcomeIfFreshInstall() {
         let d = UserDefaults.standard
-        let env = ProcessInfo.processInfo.environment
+        let env = TestEnv.values
         let fresh = !d.bool(forKey: "seenWelcome") && !Library.shared.existedAtLaunch && d.object(forKey: "videoFrame") == nil
         let testing = env.keys.contains { $0.hasPrefix("REEL_") } && env["REEL_FIRSTRUN_TEST"] == nil
         guard !testing else { return }
@@ -263,7 +263,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 }
 
 // Debug: REEL_RESOLVE="<url>" prints what a URL expands to, then exits.
-if let u = ProcessInfo.processInfo.environment["REEL_RESOLVE"] {
+if let u = TestEnv["REEL_RESOLVE"] {
     let sem = DispatchSemaphore(value: 0)
     Task {
         let ts = await MediaResolver.tracks(forText: u)
@@ -281,8 +281,8 @@ VTRegisterSupplementalVideoDecoderIfAvailable(kCMVideoCodecType_VP9)
 if #available(macOS 14.0, *) { VTRegisterSupplementalVideoDecoderIfAvailable(kCMVideoCodecType_AV1) }
 
 // A test run (REEL_…_TEST) that never finishes quits by itself instead of sitting open.
-if ProcessInfo.processInfo.environment.keys.contains(where: { $0.hasPrefix("REEL_") && $0.hasSuffix("_TEST") }) {
-    let limit = Double(ProcessInfo.processInfo.environment["REEL_TEST_TIMEOUT"] ?? "") ?? 90   // longer runs set their own
+if TestEnv.values.keys.contains(where: { $0.hasPrefix("REEL_") && $0.hasSuffix("_TEST") }) {
+    let limit = Double(TestEnv["REEL_TEST_TIMEOUT"] ?? "") ?? 90   // longer runs set their own
     DispatchQueue.main.asyncAfter(deadline: .now() + limit) { print("test timed out after \(Int(limit)) s"); fflush(stdout); exit(3) }
 }
 // Tooltips show after a short pause rather than macOS's default (about a second and a half).

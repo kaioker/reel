@@ -58,7 +58,7 @@ final class PlayerController: NSObject, NSWindowDelegate, BackendDelegate, Playl
     var backend: PlayerBackend?
     var current: (playlist: UUID, track: UUID)?
     var volume: Float = Prefs.volume
-    var muted = ProcessInfo.processInfo.environment["REEL_MUTE"] != nil
+    var muted = TestEnv["REEL_MUTE"] != nil
     var volumeAtDragStart: Float = 1
     var lastScrubSeek = Date.distantPast
     var chromeVisible = true
@@ -85,7 +85,7 @@ final class PlayerController: NSObject, NSWindowDelegate, BackendDelegate, Playl
     /// Tests and demos: REEL_SCREEN="HP" (part of a display's name) centres the window on that display,
     /// so test windows stay off the screens you're working on.
     func debugPlaceOnTestScreen() {
-        guard let name = ProcessInfo.processInfo.environment["REEL_SCREEN"],
+        guard let name = TestEnv["REEL_SCREEN"],
               let s = NSScreen.screens.first(where: { $0.localizedName.localizedCaseInsensitiveContains(name) }) else { window.center(); return }
         let v = s.visibleFrame, f = window.frame
         window.setFrameOrigin(NSPoint(x: v.midX - f.width / 2, y: v.midY - f.height / 2))

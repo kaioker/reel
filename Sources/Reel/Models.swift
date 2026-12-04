@@ -217,7 +217,7 @@ final class Library {
     /// REEL_LIBRARY: a folder of .reel files to use instead, or a .json file in the old single-file format (tests).
     private enum Store { case folder(URL), legacy(URL) }
     private static let store: Store = {
-        if let o = ProcessInfo.processInfo.environment["REEL_LIBRARY"] {
+        if let o = TestEnv["REEL_LIBRARY"] {
             return o.lowercased().hasSuffix(".json") ? .legacy(URL(fileURLWithPath: o)) : .folder(URL(fileURLWithPath: o, isDirectory: true))
         }
         return .folder(supportDir.appendingPathComponent("Playlists", isDirectory: true))

@@ -169,7 +169,7 @@ enum Updater {
         let fm = FileManager.default
         try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
         let zip = tmp.appendingPathComponent("Reel.zip"), sig = tmp.appendingPathComponent("Reel.zip.sig")
-        let env = ProcessInfo.processInfo.environment
+        let env = TestEnv.values
         if let local = env["REEL_UPDATE_ZIP"] {                                         // tests: files on disk
             try fm.copyItem(at: URL(fileURLWithPath: local), to: zip)
             if let s = env["REEL_UPDATE_SIG"] { try fm.copyItem(at: URL(fileURLWithPath: s), to: sig) }
@@ -287,7 +287,7 @@ enum Updater {
         """#
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/zsh")
-        let env = ProcessInfo.processInfo.environment
+        let env = TestEnv.values
         p.arguments = ["-c", script, "reel-update", String(ProcessInfo.processInfo.processIdentifier), target.path, staged.path,
                        previous.path, version, resultFile.path, tmp.path, env["REEL_UPDATE_NOOPEN"] == nil ? "1" : "0",
                        env["REEL_UPDATE_BREAK"] == nil ? "0" : "1", swapHelper(in: tmp)]
@@ -330,7 +330,7 @@ enum Updater {
 
     @MainActor
     private static func alert(_ title: String, _ info: String?, window: NSWindow?) {
-        if ProcessInfo.processInfo.environment["REEL_UPDATE_TEST"] != nil {          // tests: no dialog to block on
+        if TestEnv["REEL_UPDATE_TEST"] != nil {          // tests: no dialog to block on
             print("ALERT: \(title) \(info ?? "")"); fflush(stdout); NSApp.terminate(nil); return
         }
         let a = NSAlert()

@@ -350,7 +350,7 @@ enum MediaResolver {
     /// Reel's own copy (inside the app, so nothing needs installing) first, then Homebrew's.
     static func findFFmpeg() -> String? {
         let bundled = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/ffmpeg").path
-        let override = ProcessInfo.processInfo.environment["REEL_FFMPEG"]   // tests
+        let override = TestEnv["REEL_FFMPEG"]   // tests
         return [override, bundled, "/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"].compactMap { $0 }
             .first { FileManager.default.isExecutableFile(atPath: $0) }
     }

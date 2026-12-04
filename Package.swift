@@ -6,6 +6,9 @@ import Foundation
 // At runtime they're found in Reel.app/Contents/Frameworks (or in .deps/ when running a dev build).
 let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().path
 let ffmpeg = root + "/.deps/ffmpeg-shared"
+// Test builds (REEL_TESTING=1, as scripts/test.sh makes them, in their own build folder) include the test
+// scenarios and read the REEL_… test switches; the app build.sh / release.sh make does neither.
+let testing: [SwiftSetting] = ProcessInfo.processInfo.environment["REEL_TESTING"] != nil ? [.define("REEL_TESTING")] : []
 // With only the Command Line Tools, `swift test` sometimes builds without Swift Testing's macro plugin (it sits in
 // its own folder, which the build doesn't always pass along). Naming the folder makes it dependable; with Xcode's
 // toolchain the folder isn't there and nothing changes.
@@ -23,7 +26,7 @@ let package = Package(
             name: "Reel",
             dependencies: ["CFFmpeg"],
             path: "Sources/Reel",
-            swiftSettings: [.unsafeFlags(["-Xcc", "-I" + ffmpeg + "/include"])],
+            swiftSettings: [.unsafeFlags(["-Xcc", "-I" + ffmpeg + "/include"])] + testing,
             linkerSettings: [.unsafeFlags([
                 "-L" + ffmpeg + "/lib",
                 "-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks",
