@@ -15,6 +15,10 @@ swift scripts/release-signing.swift public >/dev/null || {
   echo "This Mac doesn't have Reel's release key. On the Mac that has it: swift scripts/release-signing.swift export <file>"
   echo "then here: swift scripts/release-signing.swift import <file>"; exit 1; }
 
+# Every test has to pass first: unit tests and the scenarios that drive the app (a few minutes).
+echo "Running the tests — a release needs them all to pass…"
+scripts/test.sh || { echo "Tests failed, so nothing was released."; exit 1; }
+
 ./build.sh
 VER=$(cat VERSION)
 TAG="v$VER"

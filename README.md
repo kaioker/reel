@@ -159,7 +159,7 @@ versions or options change).
 ```sh
 ./build.sh            # builds Reel.app here
 ./build.sh --install  # …and copies it to /Applications
-./release.sh          # builds and publishes a new GitHub release
+./release.sh          # runs every test, then builds and publishes a new GitHub release
 scripts/test.sh       # unit tests, then scenarios that drive the real app (add --tsan for Thread Sanitizer)
 ```
 
