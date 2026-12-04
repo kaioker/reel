@@ -3,9 +3,14 @@
 #
 # Version: vYY.WW.NN — ISO year . ISO week of the year . build number that week.
 # NN goes up on every successful build (no matter how small) and resets to 01 each new week.
-# The last version is kept in ./VERSION (without the leading "v").
+# The last version is kept in ./VERSION (without the leading "v"), written only once the build has succeeded.
 set -e
 cd "$(dirname "$0")"
+# Ad-hoc signing; any failure stops the build (with codesign's own message) instead of shipping a broken signature.
+sign() {
+  local out
+  out=$(codesign --force --sign - "$@" 2>&1) || { print -r -- "Signing ${@[-1]} failed:"; print -r -- "$out"; exit 1; }
+}
 # FFmpeg's decoding libraries for the in-app decoder (built once, cached in .deps/)
 ./scripts/build-ffmpeg-libs.sh      # no-op unless the libraries are missing or their configuration changed
 swift build -c release
@@ -14,7 +19,6 @@ YW=$(date +%g.%V)
 LAST=$(cat VERSION 2>/dev/null || true)
 if [[ "$LAST" == "$YW".* ]]; then N=$(( 10#${LAST##*.} + 1 )); else N=1; fi
 VER="$YW.$(printf %02d $N)"
-echo "$VER" > VERSION
 APP="Reel.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
@@ -27,8 +31,9 @@ for lib in .deps/ffmpeg-shared/lib/lib*.dylib; do
   cp "$lib" "$APP/Contents/Frameworks/$name"
 done
 # drop the development-only library path baked in by Package.swift
-install_name_tool -delete_rpath "$PWD/.deps/ffmpeg-shared/lib" "$APP/Contents/MacOS/Reel" 2>/dev/null || true
-for lib in "$APP/Contents/Frameworks/"*.dylib; do codesign --force --sign - "$lib" >/dev/null 2>&1 || true; done
+install_name_tool -delete_rpath "$PWD/.deps/ffmpeg-shared/lib" "$APP/Contents/MacOS/Reel" 2>/dev/null || true   # (absent is fine)
+if otool -l "$APP/Contents/MacOS/Reel" | grep -qF "$PWD/.deps"; then echo "Reel still looks for libraries in .deps/"; exit 1; fi
+for lib in "$APP/Contents/Frameworks/"*.dylib; do sign "$lib"; done
 [ -f AppIcon.icns ] && cp AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 cp Design/ReelPlaylist.icns "$APP/Contents/Resources/ReelPlaylist.icns" 2>/dev/null || true   # .reel file icon
 cp THIRD_PARTY_NOTICES.md "$APP/Contents/Resources/"
@@ -40,7 +45,7 @@ cp -R licenses "$APP/Contents/Resources/"          # full license texts (LGPL, l
 if [[ -x .deps/ffmpeg-bin/ffmpeg ]]; then
   mkdir -p "$APP/Contents/Helpers"
   cp .deps/ffmpeg-bin/ffmpeg "$APP/Contents/Helpers/ffmpeg"
-  codesign --force --sign - "$APP/Contents/Helpers/ffmpeg" >/dev/null 2>&1 || true
+  sign "$APP/Contents/Helpers/ffmpeg"
 fi
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -107,7 +112,10 @@ PLIST
 # Ad-hoc signatures are normally pinned to this exact build's hash, so macOS forgets the Accessibility
 # permission (hover hotkeys) after every update even though Settings still shows Reel switched on.
 # Naming the bundle identifier as the requirement lets the permission carry over to new builds.
-codesign --force --sign - -r='designated => identifier "app.reel.player"' "$APP" >/dev/null 2>&1 || true
+sign -r='designated => identifier "app.reel.player"' "$APP"
+# The whole bundle must verify, nested code included (the updater checks this before installing it).
+codesign --verify --deep --strict "$APP" || { echo "Reel.app's signature doesn't verify"; exit 1; }
+echo "$VER" > VERSION
 echo "Built Reel v$VER  →  $(pwd)/$APP"
 # Keep macOS from listing this build as another installed Reel (Open With, default apps, Spotlight)
 LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/LaunchServices.framework/Versions/A/Support/lsregister
