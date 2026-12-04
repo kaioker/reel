@@ -15,6 +15,8 @@ protocol BackendDelegate: AnyObject {
     func backendTracksChanged()
     /// A passing state worth showing over the picture ("Reconnecting…"); "" clears it.
     func backendNotice(_ text: String)
+    /// A seek the file wouldn't do; playback carried on from where it was.
+    func backendSeekFailed()
 }
 
 protocol PlayerBackend: AnyObject {

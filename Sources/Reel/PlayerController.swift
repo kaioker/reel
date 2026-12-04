@@ -816,6 +816,7 @@ final class PlayerController: NSObject, NSWindowDelegate, BackendDelegate, Playl
     }
 
     func backendNotice(_ text: String) { showMessage(text) }
+    func backendSeekFailed() { toast.show("Can't jump there in this video", symbol: "exclamationmark.triangle.fill", sticky: false) }
 
     // MARK: Live streams
 

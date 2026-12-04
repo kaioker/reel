@@ -2,6 +2,7 @@ import AppKit
 import AVFoundation
 import Accelerate
 import CFFmpeg
+import os
 
 /// In-app decoding with FFmpeg's libraries, for what macOS can't play itself: transparent WebM (VP9 / VP8
 /// with alpha, via libvpx) and video encodings Apple's decoders reject. Frames and audio are handed to
@@ -20,8 +21,17 @@ final class FFBackend: NSObject, PlayerBackend {
 
     private var session: FFSession?
     private var tick: Timer?
-    private var wantPlaying = false
-    private var clockStarted = false
+    private var wantPlaying = false { didSet { publishClockRunning() } }
+    private var clockStarted = false { didSet { publishClockRunning() } }
+
+    /// What the decode thread needs from the player (everything else here belongs to the main thread).
+    /// Written on the main thread, read on the decode thread, so it sits behind a lock.
+    fileprivate struct ForDecoder { var boost: Float = 1; var clockRunning = false }
+    fileprivate let forDecoder = OSAllocatedUnfairLock(initialState: ForDecoder())
+    private func publishClockRunning() {
+        let running = clockStarted && wantPlaying
+        forDecoder.withLock { $0.clockRunning = running }
+    }
     private var endReported = false
     fileprivate(set) var startOffset: Double = 0
     private(set) var duration: Double = 0
@@ -68,6 +78,7 @@ final class FFBackend: NSObject, PlayerBackend {
     /// `rejoin`: playing a paused live stream again; if the source doesn't answer straight away, keep trying.
     func start(url: URL, audioStream: Int32? = nil, at time: Double? = nil, rejoin: Bool = false) {
         if url != self.url { isLive = false }        // (restarting the same live stream stays live)
+        beforeSeek = nil
         self.url = url
         if audioStream == nil { audioStreams = []; currentAudio = -1 }
         decodingOnHardware = false
@@ -109,9 +120,13 @@ final class FFBackend: NSObject, PlayerBackend {
         delegate?.backendStateChanged()
     }
 
+    /// Where the clock was before a seek, to go back to if the seek fails.
+    private var beforeSeek: Double?
+
     func seek(to seconds: Double) {
         guard let s = session, !isLive else { return }
         let t = max(0, min(seconds, duration > 0 ? duration - 0.05 : seconds))
+        if beforeSeek == nil { beforeSeek = clock.currentTime().seconds }
         endReported = false
         // Hold the clock at the target until the new frames are in (the session restarts it).
         clockStarted = false
@@ -120,17 +135,20 @@ final class FFBackend: NSObject, PlayerBackend {
         delegate?.backendTick()
     }
 
-    func setVolume(_ v: Float) { volume = v; audio.volume = min(1, v); boost = max(1, v) }
-    /// Above full volume: decoded samples are amplified (read on the decode thread; takes effect within the
+    /// Above full volume the decoded samples are amplified (on the decode thread; takes effect within the
     /// second or so already buffered).
-    fileprivate var boost: Float = 1
-    /// Loudest sample enqueued since the last read (tests).
+    func setVolume(_ v: Float) {
+        volume = v
+        audio.volume = min(1, v)
+        forDecoder.withLock { $0.boost = max(1, v) }
+    }
+    /// Loudest sample enqueued since the last read (tests; only touched on the main thread).
     fileprivate(set) var debugPeak: Float = 0
     func takeDebugPeak() -> Float { defer { debugPeak = 0 }; return debugPeak }
     /// Tests: silence the output (after the level is applied), so a boost test isn't heard.
     func debugMuteOutput() { audio.isMuted = true }
     var debugRendererVolume: Float { audio.volume }
-    var debugBoost: Float { boost }
+    var debugBoost: Float { forDecoder.withLock { $0.boost } }
 
     func step(frames: Int) {
         guard !isLive else { return }
@@ -167,9 +185,11 @@ final class FFBackend: NSObject, PlayerBackend {
 
     // MARK: Called by the session
 
+    /// Main thread only (the session is replaced there). The decode thread asks its session whether it's been
+    /// cancelled instead — a session is always cancelled before it's replaced.
     fileprivate func isCurrent(_ s: FFSession) -> Bool {
-        // read from the decode thread; session is only replaced on main, a stale read just drops a frame
-        session === s
+        dispatchPrecondition(condition: .onQueue(.main))
+        return session === s
     }
 
     fileprivate func flushRenderers() {
@@ -199,14 +219,23 @@ final class FFBackend: NSObject, PlayerBackend {
 
     /// The session has buffered enough after opening or seeking: let time run (if playing).
     fileprivate func bufferReady(at t: Double) {
+        beforeSeek = nil
         clockStarted = true
         clock.setRate(wantPlaying ? playRate : 0, time: CMTime(seconds: t, preferredTimescale: 90_000))
         delegate?.backendStateChanged()
         delegate?.backendTick()
     }
 
-    /// Time is running (read from the decode thread to judge a live stream's buffer; a stale read is harmless).
-    fileprivate var clockRunning: Bool { clockStarted && wantPlaying }
+    /// The file can't seek there (FFmpeg refused): carry on from where it was, and say so.
+    fileprivate func seekFailed() {
+        if let t = beforeSeek {
+            clock.setRate(wantPlaying ? playRate : 0, time: CMTime(seconds: t, preferredTimescale: 90_000))
+        }
+        beforeSeek = nil
+        clockStarted = true
+        delegate?.backendSeekFailed()
+        delegate?.backendTick()
+    }
 
     /// A live stream ran dry (network stall, reconnecting): hold the picture until there's enough to go on.
     fileprivate func stalled() {
@@ -226,8 +255,8 @@ final class FFBackend: NSObject, PlayerBackend {
 
     private func onTick() {
         delegate?.backendTick()
-        guard !isLive, let s = session, s.reachedEnd, !endReported, duration > 0 || s.lastPTS > 0 else { return }
-        let end = (s.lastPTS > 0 ? s.lastPTS - startOffset : duration) - 0.08
+        guard !isLive, let s = session, let last = s.endPTS, !endReported, duration > 0 || last > 0 else { return }
+        let end = (last > 0 ? last - startOffset : duration) - 0.08
         if currentTime >= end {
             endReported = true
             delegate?.backendDidEnd()
@@ -253,6 +282,9 @@ final class SampleBufferView: NSView {
 }
 
 // MARK: - Decode session (one per file; runs on its own thread)
+
+/// REEL_SEEKFAIL_TEST: every seek is refused, as some files and streams do.
+private let refuseSeeksForTests = ProcessInfo.processInfo.environment["REEL_SEEKFAIL_TEST"] != nil
 
 /// Tests and REEL_DEBUG: note the loudest sample going out (checks a track's level really amplifies).
 private let measurePeak = debugLog || ["REEL_LEVEL_TEST", "REEL_LOOPAUDIO_TEST"].contains { ProcessInfo.processInfo.environment[$0] != nil }
@@ -280,11 +312,18 @@ private final class FFSession {
     private var firstVideoPTS: Double = -1, firstAudioPTS: Double = -1
     private var aheadSince: CFAbsoluteTime = 0
     weak var owner: FFBackend?
+    /// Guards what the main thread and the decode thread share: cancelled, the pending seek, the end.
+    /// Frames are also handed over while holding it, so once cancel() returns, a session delivers nothing more.
     private let lock = NSLock()
     private var cancelled = false
     private var pendingSeek: Double?
-    private(set) var reachedEnd = false
-    private(set) var lastPTS: Double = 0
+    /// The decode thread's own: it read the whole file (until a seek).
+    private var reachedEnd = false
+    private var lastPTS: Double = 0
+    private var endedAt: Double?
+    /// Read on the main thread: the last timestamp, once the whole file has been read (nil before).
+    var endPTS: Double? { lock.withLock { endedAt } }
+    private func setEnded(_ t: Double?) { reachedEnd = t != nil; lastPTS = t ?? 0; lock.withLock { endedAt = t } }
 
     private var fmt: UnsafeMutablePointer<AVFormatContext>?
     private var vctx: UnsafeMutablePointer<AVCodecContext>?
@@ -336,6 +375,28 @@ private final class FFSession {
         }
     }
 
+    /// Like onMain, but waits for it (e.g. flushing the renderers before decoding from a new spot). Does
+    /// nothing if this session has been replaced — never touches the renderers of the one that replaced it —
+    /// and always lets the decode thread go on.
+    private func onMainAndWait(_ body: @escaping (FFBackend) -> Void) {
+        let done = DispatchSemaphore(value: 0)
+        DispatchQueue.main.async { [weak self] in
+            defer { done.signal() }
+            guard let self, let o = self.owner, !self.isCancelled, o.isCurrent(self) else { return }
+            body(o)
+        }
+        done.wait()
+    }
+
+    /// Hands a frame or audio to the renderers, unless the session has been cancelled (checked under the
+    /// lock cancel() takes, so nothing slips in after it).
+    private func deliver(_ body: (FFBackend) -> Void) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard !cancelled, let o = owner else { return false }
+        body(o)
+        return true
+    }
+
     // MARK: Run loop
 
     private func run() {
@@ -368,8 +429,7 @@ private final class FFSession {
                     return
                 }
                 drain()
-                reachedEnd = true
-                lastPTS = max(lastVideoPTS, lastAudioPTS)
+                setEnded(max(lastVideoPTS, lastAudioPTS))
                 if waitingForBuffer { readyIfBuffered(force: true) }
                 continue
             }
@@ -409,7 +469,7 @@ private final class FFSession {
 
     /// Keeps a live stream playing smoothly and close to live.
     private func watchLiveBuffer(_ ahead: Double) {
-        guard !waitingForBuffer, let o = owner, o.clockRunning else { aheadSince = 0; return }
+        guard !waitingForBuffer, let o = owner, o.forDecoder.withLock({ $0.clockRunning }) else { aheadSince = 0; return }
         let now = CFAbsoluteTimeGetCurrent()
         // Ran dry (the network stalled): hold the picture until a little has arrived again.
         if ahead < -0.1 {
@@ -436,9 +496,7 @@ private final class FFSession {
     private func liveDiscontinuity(_ t: Double, last: Double) -> Bool {
         guard live, last >= 0, t < last - 3 || t > last + 10 else { return false }
         resetTiming()
-        let sem = DispatchSemaphore(value: 0)
-        DispatchQueue.main.async { [weak self] in self?.owner?.flushRenderers(); self?.owner?.stalled(); sem.signal() }
-        sem.wait()
+        onMainAndWait { $0.flushRenderers(); $0.stalled() }
         return true
     }
 
@@ -459,10 +517,8 @@ private final class FFSession {
             attempt += 1
             cleanup()
             resetTiming()
-            reachedEnd = false; videoFormat = nil; hardwareFrames = false; swrInRate = 0; dropBefore = -1
-            let sem = DispatchSemaphore(value: 0)
-            DispatchQueue.main.async { [weak self] in self?.owner?.flushRenderers(); sem.signal() }
-            sem.wait()
+            setEnded(nil); videoFormat = nil; hardwareFrames = false; swrInRate = 0; dropBefore = -1
+            onMainAndWait { $0.flushRenderers() }
             if open(quiet: true) { onMain { $0.notice("") }; return true }
             let until = CFAbsoluteTimeGetCurrent() + min(attempt, 5)
             while !isCancelled && CFAbsoluteTimeGetCurrent() < until { usleep(50_000) }
@@ -609,17 +665,24 @@ private final class FFSession {
 
     private func doSeek(_ t: Double) {
         let ts = Int64(t * Double(reel_time_base()))
-        av_seek_frame(fmt, -1, ts, AVSEEK_FLAG_BACKWARD)
+        // to the keyframe at or before the spot; some formats only seek the other way, so try that too
+        var r = av_seek_frame(fmt, -1, ts, AVSEEK_FLAG_BACKWARD)
+        if r < 0 { r = avformat_seek_file(fmt, -1, Int64.min, ts, Int64.max, 0) }
+        if refuseSeeksForTests { r = reel_err_eof() }
+        guard r >= 0 else {
+            // nothing changed: decoding carries on from where it was
+            if debugLog { print("ff seek to \(t) refused: \(errorText(r))"); fflush(stdout) }
+            onMain { $0.seekFailed() }
+            return
+        }
         if let vctx { avcodec_flush_buffers(vctx) }
         if let actx { avcodec_flush_buffers(actx) }
-        reachedEnd = false
+        setEnded(nil)
         dropBefore = t
         lastVideoPTS = -1; lastAudioPTS = -1
         bufferStartedAt = t
         waitingForBuffer = true
-        let sem = DispatchSemaphore(value: 0)
-        DispatchQueue.main.async { [weak self] in self?.owner?.flushRenderers(); sem.signal() }
-        sem.wait()
+        onMainAndWait { $0.flushRenderers() }
     }
 
     // MARK: Decode
@@ -695,8 +758,7 @@ private final class FFSession {
         var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: CMTime(seconds: t, preferredTimescale: 90_000), decodeTimeStamp: .invalid)
         var sb: CMSampleBuffer?
         CMSampleBufferCreateReadyWithImageBuffer(allocator: nil, imageBuffer: pb, formatDescription: videoFormat, sampleTiming: &timing, sampleBufferOut: &sb)
-        guard let sb, let o = owner, o.isCurrent(self), !isCancelled else { return }
-        o.enqueueVideo(sb)
+        guard let sb, deliver({ $0.enqueueVideo(sb) }) else { return }
         if firstVideoPTS < 0 { firstVideoPTS = t }
         lastVideoPTS = t
     }
@@ -745,13 +807,13 @@ private final class FFSession {
             }
         }
         guard produced > 0 else { return }
-        let g = owner?.boost ?? 1
+        let g = owner?.forDecoder.withLock { $0.boost } ?? 1
         out.withUnsafeMutableBufferPointer { b in
             TrackLevel.amplify(b.baseAddress!, count: Int(produced) * 2, gain: g)
             if measurePeak {
                 var m: Float = 0
                 vDSP_maxmgv(b.baseAddress!, 1, &m, vDSP_Length(Int(produced) * 2))
-                if let o = owner, m > o.debugPeak { DispatchQueue.main.async { if m > o.debugPeak { o.debugPeak = m } } }
+                if let o = owner { DispatchQueue.main.async { if m > o.debugPeak { o.debugPeak = m } } }   // compared on main
             }
         }
 
@@ -773,8 +835,7 @@ private final class FFSession {
                                                              sampleCount: CMItemCount(produced),
                                                              presentationTimeStamp: CMTime(seconds: t, preferredTimescale: CMTimeScale(rate)),
                                                              packetDescriptions: nil, sampleBufferOut: &sb)
-        guard let sb, let o = owner, o.isCurrent(self), !isCancelled else { return }
-        o.audio.enqueue(sb)
+        guard let sb, deliver({ $0.audio.enqueue(sb) }) else { return }
         if firstAudioPTS < 0 { firstAudioPTS = t }
         lastAudioPTS = t + Double(produced) / Double(rate)
     }

@@ -1,4 +1,5 @@
 import AppKit
+import os
 import UniformTypeIdentifiers
 
 /// Shuffle, playback speed, "stop after this", frame stepping, per-video resume, and the audio-track and
@@ -132,7 +133,10 @@ final class PlaybackExtras: NSObject, NSMenuDelegate {
     private var lastSubtitleChoice: Int?
     private var cues: [SubtitleCue] = []
     private var subtitleTimer: Timer?
-    private var loadToken = 0
+    /// Bumped whenever what's loading changes, so late results are dropped. Main thread; background readers
+    /// check the locked copy instead.
+    private var loadToken = 0 { didSet { let t = loadToken; latestToken.withLock { $0 = t } } }
+    private let latestToken = OSAllocatedUnfairLock(initialState: 0)
     let overlay = SubtitleOverlay()
     /// The playing track's source: subtitle choices are remembered per track (any playlist it's in).
     private var trackKey: String?
@@ -240,7 +244,7 @@ final class PlaybackExtras: NSObject, NSMenuDelegate {
             let remote = !url.isFileURL
             if remote && !quiet { player.toast.show("Loading subtitles…", symbol: "captions.bubble", sticky: true) }
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                let read = SubtitleReader.read(url, stream: index) { [weak self] in self?.loadToken != token }
+                let read = SubtitleReader.read(url, stream: index) { [weak self] in self?.latestToken.withLock({ $0 }) != token }
                 DispatchQueue.main.async {
                     guard let self, token == self.loadToken, self.subtitleChoice == i else { return }
                     self.cues = read

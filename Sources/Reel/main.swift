@@ -53,7 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if let u = ProcessInfo.processInfo.environment["REEL_PLAY"] {
             if u == "first" { player.nextTrack() } else { player.panel.add(text: u, at: nil, playFirst: true) }
         }
-        let testing = ["REEL_DEBUG", "REEL_PANEL_TEST", "REEL_GESTURE_TEST", "REEL_DOT_TEST", "REEL_RESIZE_TEST", "REEL_CLICK_TEST", "REEL_HELP_TEST", "REEL_RCLICK_TEST", "REEL_FOLLOW_TEST", "REEL_SKIP_TEST", "REEL_FLASH_TEST", "REEL_IO_TEST", "REEL_FIRSTCLICK_TEST", "REEL_FIT_TEST", "REEL_ABOUT_TEST", "REEL_DISMISS_TEST", "REEL_DROP_TEST", "REEL_VOLUME_TEST", "REEL_LOOSE_TEST", "REEL_PLAYLISTS_TEST", "REEL_REELFILE_TEST", "REEL_ASK_TEST", "REEL_EXTRAS_TEST", "REEL_SUBPREF_TEST", "REEL_HW_TEST", "REEL_MENUS_TEST", "REEL_LIVE_TEST", "REEL_LISTPARSE_TEST", "REEL_LEVEL_TEST", "REEL_LOOPAUDIO_TEST", "REEL_SAVEFAIL_TEST", "REEL_DEMO"].contains { ProcessInfo.processInfo.environment[$0] != nil }
+        let testing = ["REEL_DEBUG", "REEL_PANEL_TEST", "REEL_GESTURE_TEST", "REEL_DOT_TEST", "REEL_RESIZE_TEST", "REEL_CLICK_TEST", "REEL_HELP_TEST", "REEL_RCLICK_TEST", "REEL_FOLLOW_TEST", "REEL_SKIP_TEST", "REEL_FLASH_TEST", "REEL_IO_TEST", "REEL_FIRSTCLICK_TEST", "REEL_FIT_TEST", "REEL_ABOUT_TEST", "REEL_DISMISS_TEST", "REEL_DROP_TEST", "REEL_VOLUME_TEST", "REEL_LOOSE_TEST", "REEL_PLAYLISTS_TEST", "REEL_REELFILE_TEST", "REEL_ASK_TEST", "REEL_EXTRAS_TEST", "REEL_SUBPREF_TEST", "REEL_HW_TEST", "REEL_MENUS_TEST", "REEL_LIVE_TEST", "REEL_LISTPARSE_TEST", "REEL_LEVEL_TEST", "REEL_LOOPAUDIO_TEST", "REEL_SAVEFAIL_TEST", "REEL_STRESS_TEST", "REEL_SEEKFAIL_TEST", "REEL_DEMO"].contains { ProcessInfo.processInfo.environment[$0] != nil }
         if !testing { NSApp.activate(ignoringOtherApps: true) }
         if let dir = ProcessInfo.processInfo.environment["REEL_DOT_TEST"] {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
@@ -794,6 +794,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                     if i == 16 { NSApp.terminate(nil) }
                 }
             }
+        }
+        if ProcessInfo.processInfo.environment["REEL_STRESS_TEST"] != nil {
+            // Rapid track switching, seeking, pausing and volume changes in Reel's own decoder — for Thread
+            // Sanitizer (swift build --sanitize=thread). Every track in the first playlist; output muted.
+            let pl = self.player!, p = Library.shared.playlists[0], ff = pl.debugFFBackend
+            ff.debugMuteOutput()
+            var rng = SystemRandomNumberGenerator(), at = 0.3, actions = 0
+            for _ in 0..<120 {
+                at += Double.random(in: 0.04...0.35, using: &rng)
+                DispatchQueue.main.asyncAfter(deadline: .now() + at) {
+                    actions += 1
+                    switch Int.random(in: 0..<10, using: &rng) {
+                    case 0...3: pl.panelPlay(playlist: p.id, track: p.tracks.randomElement(using: &rng)!.id)
+                    case 4...6: pl.backend?.seek(to: Double.random(in: 0...6, using: &rng))
+                    case 7: pl.togglePlay()
+                    case 8: pl.debugSetVolume(Float.random(in: 0.2...1, using: &rng))
+                    default: pl.setTrackLevel(Double.random(in: -6...6, using: &rng).rounded(), tracks: [pl.currentTrack?.id].compactMap { $0 }, in: p.id)
+                    }
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + at + 2) {
+                print("stress: \(actions) actions, still playing: \(pl.debugIsPlaying), engine \(pl.debugBackendName), t=\(String(format: "%.1f", pl.debugCurrentTime))")
+                fflush(stdout); NSApp.terminate(nil)
+            }
+        }
+        if ProcessInfo.processInfo.environment["REEL_SEEKFAIL_TEST"] != nil {
+            // A seek the file refuses: playback carries on from where it was, and a toast says so.
+            let pl = self.player!, p = Library.shared.playlists[0], ff = pl.debugFFBackend
+            ff.debugMuteOutput()
+            var before = 0.0
+            let steps: [(Double, () -> Void)] = [
+                (0.5, { pl.panelPlay(playlist: p.id, track: p.tracks[0].id) }),
+                (3.0, { before = pl.debugCurrentTime; pl.backend?.seek(to: 5) }),
+                (1.0, { print(String(format: "asked to seek from %.1f to 5.0 → now %.1f, playing %@, toast '%@'", before, pl.debugCurrentTime,
+                                     pl.debugIsPlaying ? "yes" : "no", pl.toast.text))
+                        fflush(stdout); NSApp.terminate(nil) }),
+            ]
+            var at = 0.0
+            for (d, f) in steps { at += d; DispatchQueue.main.asyncAfter(deadline: .now() + at) { f(); fflush(stdout) } }
         }
         if ProcessInfo.processInfo.environment["REEL_SAVEFAIL_TEST"] != nil {
             // Saving never loses a good file. REEL_LIBRARY = a folder holding "Alpha" and "Beta".
