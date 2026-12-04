@@ -178,6 +178,7 @@ versions or options change).
 ./build.sh --install  # …and copies it to /Applications
 ./release.sh          # runs every test, then builds and publishes a new GitHub release
 scripts/test.sh       # unit tests, then scenarios that drive the real app (add --tsan for Thread Sanitizer)
+scripts/benchmark.sh  # CPU, memory and energy while playing each kind of video → BENCHMARKS.md
 ```
 
 The scenarios play short clips that `scripts/make-test-media.sh` makes from FFmpeg's test generators (needs
