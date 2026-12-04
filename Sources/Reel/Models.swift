@@ -51,6 +51,20 @@ struct Track: Codable, Identifiable, Equatable {
         return MediaResolver.isStreamScheme(u) || ["mpd", "ts", "m2ts", "mts", "mjpg", "mjpeg"].contains(u.pathExtension.lowercased())
     }
 
+    /// A track as Reel would make it: a local file is a file link, a link is http(s) or a stream protocol, a
+    /// YouTube or Bilibili track is an id. Tracks read from a playlist file that aren't are rebuilt from their
+    /// plain link (with the same rules) or left out.
+    var isWellFormed: Bool {
+        switch kind {
+        case .local: return URL(string: source)?.isFileURL == true
+        case .remote:
+            guard let u = URL(string: source), let s = u.scheme?.lowercased() else { return false }
+            return ["http", "https"].contains(s) ? u.host != nil : MediaResolver.isStreamScheme(u)
+        case .youtube: return source.wholeMatch(of: #/[A-Za-z0-9_-]{6,20}/#) != nil
+        case .bilibili: return source.wholeMatch(of: #/(BV[0-9A-Za-z]{10}|av[0-9]+)\|[0-9]*\|[0-9]+/#) != nil
+        }
+    }
+
     /// True for WebM files/URLs (AVFoundation can't play these; WebKit or an ffmpeg conversion can).
     var isWebM: Bool {
         guard kind == .local || kind == .remote, let u = url else { return false }
@@ -142,7 +156,7 @@ struct PlaylistFile: Codable {
         guard ["reel", "json"].contains(url.pathExtension.lowercased()), let data = try? Data(contentsOf: url) else { return nil }
         if let f = try? JSONDecoder().decode(PlaylistFile.self, from: data), f.format == "reel-playlist" {
             return (f.name, f.tracks.compactMap { e in
-                if let t = e.track { return t }
+                if let t = e.track, t.isWellFormed { return t }
                 guard var t = MediaResolver.track(fromSource: e.source, name: e.name) else { return nil }
                 t.loop = e.loop
                 t.skip = e.skip ? true : nil
@@ -151,7 +165,7 @@ struct PlaylistFile: Codable {
             })
         }
         struct Legacy: Codable { var format: String; var name: String; var tracks: [Track] }
-        if let f = try? JSONDecoder().decode(Legacy.self, from: data), f.format == "reel-playlist" { return (f.name, f.tracks) }
+        if let f = try? JSONDecoder().decode(Legacy.self, from: data), f.format == "reel-playlist" { return (f.name, f.tracks.filter(\.isWellFormed)) }
         return nil
     }
 

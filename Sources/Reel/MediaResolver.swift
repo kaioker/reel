@@ -97,6 +97,22 @@ enum MediaResolver {
     static let streamSchemes: Set<String> = ["rtsp", "rtsps", "rtmp", "rtmps", "rtmpt", "rtmpts", "udp", "rtp"]
     static func isStreamScheme(_ url: URL) -> Bool { streamSchemes.contains(url.scheme?.lowercased() ?? "") }
 
+    /// The protocols FFmpeg may use for this source (its "protocol_whitelist"), so nothing a remote playlist
+    /// says can make it reach somewhere else — above all, a network source never gets `file` (an HLS or DASH
+    /// playlist naming file:///… segments would otherwise read files on this Mac).
+    static func ffmpegProtocols(for source: String) -> String {
+        let scheme = source.hasPrefix("/") ? "file" : String(source.prefix { $0 != ":" }).lowercased()
+        switch scheme {
+        case "file": return "file,crypto,data"
+        case "http", "https": return "http,https,tcp,tls,crypto,data"
+        case "rtsp", "rtsps": return "rtp,srtp,udp,tcp,tls,http,https"
+        case "rtmp", "rtmps", "rtmpt", "rtmpts": return "rtmp,rtmps,rtmpt,rtmpts,tcp,tls,http,https"
+        case "udp": return "udp,udplite"
+        case "rtp": return "rtp,srtp,udp"
+        default: return "none"          // (nothing else is ever opened)
+        }
+    }
+
     /// A name for a link: the file name without its extension — or, for the stock names streams use
     /// (index.m3u8, playlist.m3u8, manifest.mpd …), the folder it's in, else the host.
     static func title(for url: URL) -> String {
@@ -386,7 +402,7 @@ enum MediaResolver {
                 // The software VP9-with-alpha decode is the slow part; the hardware encoder runs in
                 // speed-priority mode (~1.8× faster than default).
                 if keepAlpha { args += ["-c:v", "libvpx-vp9"] }
-                args += ["-i", input]
+                args += ["-protocol_whitelist", ffmpegProtocols(for: input), "-i", input]
                 let video = keepAlpha
                     ? ["-c:v", "hevc_videotoolbox", "-alpha_quality", "0.9", "-tag:v", "hvc1", "-q:v", "70"]
                     : ["-c:v", "hevc_videotoolbox", "-tag:v", "hvc1", "-q:v", "65"]

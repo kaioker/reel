@@ -3,7 +3,8 @@
 #   scripts/make-test-media.sh <folder>        (skips clips that are already there)
 # <folder>/demo:   Aurora, Deep sea, Fractal dive, Golden hour, Neon drift — 6 s, 1280×720, H.264 + AAC (.mp4)
 # <folder>/extras: Two languages.mkv (two audio tracks, English + French subtitles), HEVC 1080p.mkv,
-#                  alpha.webm (transparent VP9), Sidecar.mp4 + Sidecar.srt, Long lecture.mp4 (12 min, tiny)
+#                  alpha.webm (transparent VP9), Sidecar.mp4 + Sidecar.srt, Long lecture.mp4 (12 min, tiny),
+#                  hls/ (a short HLS copy of Aurora)
 # Needs an ffmpeg with libx264, libx265 and libvpx (Homebrew's: brew install ffmpeg).
 set -e
 OUT=${1:?usage: make-test-media.sh <folder>}
@@ -43,4 +44,8 @@ E="$OUT/extras"
 }
 [[ -f "$E/Long lecture.mp4" ]] || run -f lavfi -i "color=c=0x22123b:s=320x180:r=5" -f lavfi -i "sine=frequency=200:sample_rate=22050" \
       -t 720 -c:v libx264 -preset ultrafast -pix_fmt yuv420p -g 50 -c:a aac -b:a 32k -shortest "$E/Long lecture.mp4"
+[[ -f "$E/hls/good.m3u8" ]] || {   # a short HLS copy of a clip (scripts/test.sh serves it over local HTTP)
+  mkdir -p "$E/hls"
+  run -i "$OUT/demo/Aurora.mp4" -c copy -f hls -hls_time 2 -hls_list_size 0 -hls_segment_filename "$E/hls/seg%d.ts" "$E/hls/good.m3u8"
+}
 echo "test media in $OUT: $(ls "$OUT/demo" | wc -l | tr -d ' ') demo clips, $(ls "$E" | wc -l | tr -d ' ') extras"

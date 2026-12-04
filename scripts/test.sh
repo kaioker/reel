@@ -102,6 +102,22 @@ scenario volume "$W/demo.json" "REEL_VOLUME_TEST=1|REEL_PLAY=first" \
 scenario unreadable "$W/unreadable" "REEL_UNREADABLE_TEST=1" \
   "unreadable: \[\"Broken.reel\", \"Locked.reel\"\]" "toast: 'Couldn't read" \
   "after: .*Broken 2\.reel.*Broken\.reel \[14 bytes, mode 644\].*Locked 2\.reel.*Locked\.reel \[66 bytes, mode 0\]"
+# FFmpeg's protocol whitelist: HLS over local HTTP, once with normal segments and once with file:// ones
+mkdir -p "$W/www/hls"; cp "$E/hls/"* "$W/www/hls/"
+sed "s|^seg|file://$E/hls/seg|" "$E/hls/good.m3u8" > "$W/www/hls/evil.m3u8"
+PORT=8791
+python3 -I -c 'import http.server,socketserver,sys,os
+os.chdir(sys.argv[1])
+class S(http.server.ThreadingHTTPServer):
+    def server_bind(self): socketserver.TCPServer.server_bind(self); self.server_name, self.server_port = "127.0.0.1", self.server_address[1]
+class H(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *a): pass
+S(("127.0.0.1", int(sys.argv[2])), H).serve_forever()' "$W/www" $PORT &
+SERVER=$!
+sleep 0.5
+scenario whitelist "$W/demo.json" "REEL_WHITELIST_TEST=good=http://127.0.0.1:$PORT/hls/good.m3u8,evil=http://127.0.0.1:$PORT/hls/evil.m3u8" \
+  "good: [1-9][0-9]* packets read" "evil: 0 packets read"
+kill $SERVER 2>/dev/null
 scenario stress "$W/decoder.json" "REEL_STRESS_TEST=1" "stress: 120 actions"
 
 if (( TSAN )); then

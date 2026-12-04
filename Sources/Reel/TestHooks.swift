@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import CFFmpeg
 import MediaPlayer
 import VideoToolbox
 
@@ -788,6 +789,30 @@ extension AppDelegate {
             ]
             var at = 0.0
             for (d, f) in steps { at += d; DispatchQueue.main.asyncAfter(deadline: .now() + at) { f(); fflush(stdout) } }
+        }
+        if let list = ProcessInfo.processInfo.environment["REEL_WHITELIST_TEST"] {
+            // FFmpeg opened the way Reel's player opens it (protocol whitelist included): a remote playlist whose
+            // segments are file:// paths must be refused. REEL_WHITELIST_TEST="name=url,name=url"
+            for e in list.components(separatedBy: ",") {
+                let parts = e.split(separator: "=", maxSplits: 1).map(String.init)
+                guard parts.count == 2 else { continue }
+                var opts: OpaquePointer?
+                av_dict_set(&opts, "protocol_whitelist", MediaResolver.ffmpegProtocols(for: parts[1]), 0)
+                var ctx: UnsafeMutablePointer<AVFormatContext>?
+                var r = avformat_open_input(&ctx, parts[1], nil, &opts)
+                av_dict_free(&opts)
+                var packets = 0
+                if r >= 0, let c = ctx {
+                    r = avformat_find_stream_info(c, nil)
+                    let pkt = av_packet_alloc()
+                    while r >= 0 && packets < 400 { r = av_read_frame(c, pkt); if r >= 0 { packets += 1; av_packet_unref(pkt) } }
+                    var p = pkt; av_packet_free(&p)
+                    avformat_close_input(&ctx)
+                }
+                var buf = [CChar](repeating: 0, count: 128); av_strerror(r, &buf, 128)
+                print("\(parts[0]): \(packets) packets read, then: \(String(cString: buf))")
+            }
+            fflush(stdout); NSApp.terminate(nil)
         }
         if ProcessInfo.processInfo.environment["REEL_UNREADABLE_TEST"] != nil {
             // Playlist files Reel can't read are reported and never written over, even when a playlist takes their name.

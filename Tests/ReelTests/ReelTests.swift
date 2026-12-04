@@ -103,3 +103,43 @@ import Testing
         #expect(throws: (any Error).self) { try PlaylistFile(Playlist(name: "Bad", tracks: [t]), full: true).encoded() }
     }
 }
+
+@Suite("Untrusted playlists and links") struct Untrusted {
+    @Test func tracksMustLookLikeReelMadeThem() {
+        func t(_ k: TrackKind, _ s: String) -> Track { Track(kind: k, source: s, autoTitle: "x") }
+        #expect(t(.local, "file:///Users/a/b.mp4").isWellFormed)
+        #expect(t(.remote, "https://x.example/a.m3u8").isWellFormed && t(.remote, "rtsp://cam/1").isWellFormed && t(.remote, "udp://@:1234").isWellFormed)
+        #expect(t(.youtube, "dQw4w9WgXcQ").isWellFormed && t(.bilibili, "BV1xx411c7mD|0|1").isWellFormed)
+        #expect(!t(.local, "https://x.example/a.mp4").isWellFormed)              // a link pretending to be a file
+        #expect(!t(.remote, "file:///etc/hosts").isWellFormed)                    // a file pretending to be a link
+        for bad in ["ftp://x.example/a.mp4", "javascript:alert(1)", "smb://nas/a.mp4", "data:text/plain,hi", "https:///nohost"] {
+            #expect(!t(.remote, bad).isWellFormed, "\(bad)")
+        }
+        #expect(!t(.youtube, "../../etc/passwd").isWellFormed && !t(.bilibili, "BV1|<script>").isWellFormed)
+    }
+
+    @Test func aCraftedReelFileGetsOnlyWellFormedTracks() throws {
+        func entry(_ name: String, _ source: String, kind: String, embedded: String) -> String {
+            #"{"name":"\#(name)","source":"\#(source)","loop":false,"skip":false,"track":{"kind":"\#(kind)","source":"\#(embedded)","autoTitle":"\#(name)","loop":false,"id":"\#(UUID().uuidString)"}}"#
+        }
+        let json = #"{"format":"reel-playlist","version":2,"name":"Shared","tracks":["#
+            + [entry("Fine", "https://x.example/ok.mp4", kind: "remote", embedded: "https://x.example/ok.mp4"),
+               entry("Disguised", "https://x.example/b.mp4", kind: "remote", embedded: "file:///etc/hosts"),   // → rebuilt from its link
+               entry("FTP", "ftp://x.example/c.mp4", kind: "remote", embedded: "ftp://x.example/c.mp4"),       // → left out
+               entry("Fake id", "x", kind: "youtube", embedded: "../../etc/passwd")].joined(separator: ",") + "]}"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("crafted-\(UUID()).reel")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data(json.utf8).write(to: url)
+        let tracks = try #require(PlaylistFile.readNamed(url)).1
+        #expect(tracks.map(\.source) == ["https://x.example/ok.mp4", "https://x.example/b.mp4"])
+        #expect(tracks.allSatisfy { $0.isWellFormed })
+    }
+
+    @Test func ffmpegNeverGetsFileForANetworkSource() {
+        for net in ["https://x.example/a.m3u8", "http://x/a.mpd", "rtsp://cam/1", "rtmp://x/live/k", "udp://@:1234", "rtp://239.0.0.1:5000"] {
+            #expect(!MediaResolver.ffmpegProtocols(for: net).split(separator: ",").contains("file"), "\(net)")
+        }
+        #expect(MediaResolver.ffmpegProtocols(for: "/Users/a/b.mkv") == "file,crypto,data")
+        #expect(MediaResolver.ffmpegProtocols(for: "gopher://x") == "none")
+    }
+}

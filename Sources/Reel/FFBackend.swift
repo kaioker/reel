@@ -537,6 +537,7 @@ private final class FFSession {
     private func open(quiet: Bool = false) -> Bool {
         func fail(_ msg: String) { if !quiet { self.fail(msg) } }
         var opts: OpaquePointer?
+        av_dict_set(&opts, "protocol_whitelist", MediaResolver.ffmpegProtocols(for: url), 0)
         if url.hasPrefix("http") {
             av_dict_set(&opts, "user_agent", MediaResolver.browserUA, 0)
             av_dict_set(&opts, "reconnect", "1", 0)

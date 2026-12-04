@@ -128,6 +128,7 @@ enum SubtitleReader {
         if !url.isFileURL { av_dict_set(&opts, "user_agent", MediaResolver.browserUA, 0) }
         var ctx: UnsafeMutablePointer<AVFormatContext>?
         let path = url.isFileURL ? url.path : url.absoluteString
+        av_dict_set(&opts, "protocol_whitelist", MediaResolver.ffmpegProtocols(for: path), 0)
         let r = avformat_open_input(&ctx, path, nil, &opts)
         av_dict_free(&opts)
         guard r >= 0, let ctx else { return nil }
