@@ -31,7 +31,7 @@ Most players want to be the main window. Reel is built to sit in a corner while 
 - **All video, no chrome.** The picture fills the whole window, title bar included. Controls appear only while the mouse moves.
 - **Shrinks small, stays put.** Resize it far smaller than most players. It keeps the video's shape, and parked in a screen corner it stays there when the next video is a different shape.
 - **Always on top** by default (⌘T to turn off), so it never slides behind your other apps.
-- **Hotkeys while hovering.** Optionally, Reel's keys work with the mouse over it even while you're typing in another app.
+- **Hotkeys while hovering.** Optionally, Reel's keys work with the mouse over it even while you're typing in another app. macOS takes that permission away whenever Reel is updated, so after an update Reel clears the old entry and asks once: switch Reel back on in Accessibility, and it works again straight away.
 - **Picks up where you left off.** Reopen Reel and it's on the same track at the same spot, paused.
 
 <div align="center">
@@ -48,6 +48,7 @@ Most players want to be the main window. Reel is built to sit in a corner while 
 | **Channel and radio lists** | `.m3u` / `.m3u8` lists (IPTV channel lists, Winamp-style playlists) and `.pls` radio lists, as files or links: each entry becomes a track, named from the list |
 | **YouTube** | Videos and whole playlists (Reel asks: play without saving, save as a new playlist, add the videos to the one you're viewing, or only this video) |
 | **Bilibili** | Videos |
+| **X (Twitter)** | Videos and GIFs in public posts: paste or drop the post's link (`x.com`, `twitter.com` or a `t.co` short link). A post with several videos adds them all; GIFs loop. |
 | **WebM, including transparent** | See-through video floats over your desktop, with glass behind it only while the playlist or window buttons show |
 | **Unusual formats** | Anything macOS can't decode plays through Reel's built-in FFmpeg decoder, using the Mac's video hardware where it can. No conversion and no extra installs. |
 
@@ -149,7 +150,8 @@ Reel has no accounts, ads, analytics or crash reporting, and sends nothing about
 **What goes online.** Only what you ask for, plus the update check:
 - the links you play, paste or drop (videos, streams, `.m3u` / `.pls` lists), fetched straight from those sites;
 - YouTube videos play in YouTube's own embedded player, which works under YouTube's terms and cookies; Bilibili
-  links ask Bilibili's servers for the video; YouTube playlists can use `yt-dlp` if you have it installed;
+  links ask Bilibili's servers for the video; links to posts on X ask X's public embed service where the
+  post's video is (no account involved); YouTube playlists can use `yt-dlp` if you have it installed;
 - when Reel starts, it asks GitHub for the newest release (nothing about you is sent), and an update you accept
   is downloaded from GitHub and checked against Reel's release key before it's installed.
 

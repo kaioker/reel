@@ -34,7 +34,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                                                     || TestEnv["REEL_HOVER_LIVE_TEST"] != nil
                                                     || TestEnv["REEL_CMDKEY_TEST"] != nil) {
             hoverHotkeys?.start()
-            if !hoverUnset && !HoverHotkeys.isTrusted { noteHoverPermissionMissing() }
+            switch HoverHotkeys.launchState(wanted: !hoverUnset, trusted: HoverHotkeys.isTrusted,
+                                            lastVersion: Prefs.lastRunVersion, version: Updater.currentVersionString) {
+            case .fine: break
+            case .lostToUpdate: DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { self.requestHoverPermission(afterUpdate: true) }
+            case .switchedOffInSettings: noteHoverPermissionMissing()
+            }
+        }
+        if !testingLaunch, let v = Updater.currentVersionString { Prefs.lastRunVersion = v
         }
         if !pendingOpen.isEmpty { player.open(files: pendingOpen); pendingOpen = [] }
         // REEL_PLAY="<url or path>" adds it to the shown playlist and plays it (handy from a terminal)
@@ -56,7 +63,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if let u = TestEnv["REEL_PLAY"] {
             if u == "first" { player.nextTrack() } else { player.panel.add(text: u, at: nil, playFirst: true) }
         }
-        let testing = ["REEL_DEBUG", "REEL_PANEL_TEST", "REEL_GESTURE_TEST", "REEL_DOT_TEST", "REEL_RESIZE_TEST", "REEL_CLICK_TEST", "REEL_HELP_TEST", "REEL_RCLICK_TEST", "REEL_FOLLOW_TEST", "REEL_SKIP_TEST", "REEL_FLASH_TEST", "REEL_IO_TEST", "REEL_FIRSTCLICK_TEST", "REEL_FIT_TEST", "REEL_ABOUT_TEST", "REEL_DISMISS_TEST", "REEL_DROP_TEST", "REEL_VOLUME_TEST", "REEL_LOOSE_TEST", "REEL_PLAYLISTS_TEST", "REEL_REELFILE_TEST", "REEL_ASK_TEST", "REEL_EXTRAS_TEST", "REEL_SUBPREF_TEST", "REEL_HW_TEST", "REEL_MENUS_TEST", "REEL_LIVE_TEST", "REEL_LISTPARSE_TEST", "REEL_LEVEL_TEST", "REEL_LOOPAUDIO_TEST", "REEL_SAVEFAIL_TEST", "REEL_STRESS_TEST", "REEL_SEEKFAIL_TEST", "REEL_UNREADABLE_TEST", "REEL_WHITELIST_TEST", "REEL_LARGE_TEST", "REEL_A11Y_TEST", "REEL_DEMO"].contains { TestEnv[$0] != nil }
+        let testing = ["REEL_DEBUG", "REEL_PANEL_TEST", "REEL_GESTURE_TEST", "REEL_DOT_TEST", "REEL_RESIZE_TEST", "REEL_CLICK_TEST", "REEL_HELP_TEST", "REEL_RCLICK_TEST", "REEL_FOLLOW_TEST", "REEL_SKIP_TEST", "REEL_FLASH_TEST", "REEL_IO_TEST", "REEL_FIRSTCLICK_TEST", "REEL_FIT_TEST", "REEL_ABOUT_TEST", "REEL_DISMISS_TEST", "REEL_DROP_TEST", "REEL_VOLUME_TEST", "REEL_LOOSE_TEST", "REEL_PLAYLISTS_TEST", "REEL_REELFILE_TEST", "REEL_ASK_TEST", "REEL_EXTRAS_TEST", "REEL_SUBPREF_TEST", "REEL_HW_TEST", "REEL_MENUS_TEST", "REEL_LIVE_TEST", "REEL_LISTPARSE_TEST", "REEL_LEVEL_TEST", "REEL_LOOPAUDIO_TEST", "REEL_SAVEFAIL_TEST", "REEL_STRESS_TEST", "REEL_SEEKFAIL_TEST", "REEL_UNREADABLE_TEST", "REEL_WHITELIST_TEST", "REEL_LARGE_TEST", "REEL_A11Y_TEST", "REEL_HOVERFIX_TEST", "REEL_X_TEST", "REEL_DEMO"].contains { TestEnv[$0] != nil }
         if !testing { NSApp.activate(ignoringOtherApps: true) }
         runTestHooks()   // REEL_…_TEST scenarios (TestHooks.swift)
     }
@@ -104,17 +111,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             player.panelNotice("Hotkeys while hovering: on", symbol: "keyboard", sticky: false)
             return
         }
-        let a = NSAlert()
-        a.messageText = "One more step"
-        a.informativeText = "To use Reel's hotkeys while the mouse is over it and another app is active, turn Reel on in System Settings → Privacy & Security → Accessibility. If Reel is already listed there and switched on, macOS is holding a permission from an older build: select Reel, remove it with −, then add it again with +.\n\nReel only acts on its own hotkeys (Space, arrows, ⌘-arrows, F, L, M, S, V, [ ] = , .), and only while the mouse is over its window."
-        a.addButton(withTitle: "Open Settings"); a.addButton(withTitle: "Cancel")
-        a.beginSheetModal(for: player.window) { r in
-            guard r == .alertFirstButtonReturn else {
-                Prefs.hoverHotkeys = false; self.hoverMenuItem?.state = .off; return
+        requestHoverPermission(afterUpdate: false)
+    }
+
+    /// Sends the user to Privacy & Security → Accessibility with one thing left to do there: switch Reel on.
+    /// Any entry macOS is holding for an older build is cleared first (it shows as ticked but no longer
+    /// counts, and would otherwise have to be removed with − and added again). `afterUpdate`: Reel is asking
+    /// by itself because an update cost it the permission, rather than because the setting was just chosen.
+    func requestHoverPermission(afterUpdate: Bool) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let cleared = HoverHotkeys.clearStalePermission()
+            DispatchQueue.main.async {
+                guard Prefs.hoverHotkeys, !HoverHotkeys.isTrusted else { return }
+                let a = NSAlert()
+                a.messageText = HoverHotkeys.permissionTitle(afterUpdate: afterUpdate)
+                a.informativeText = HoverHotkeys.permissionText(afterUpdate: afterUpdate, cleared: cleared)
+                a.addButton(withTitle: "Open Settings"); a.addButton(withTitle: afterUpdate ? "Leave Off" : "Cancel")
+                a.beginSheetModal(for: self.player.window) { r in
+                    guard r == .alertFirstButtonReturn else {
+                        Prefs.hoverHotkeys = false; self.hoverMenuItem?.state = .off; self.hoverHotkeys?.stop()
+                        if afterUpdate { self.player.panelNotice("Hotkeys while hovering: off", symbol: "keyboard", sticky: false) }
+                        return
+                    }
+                    self.hoverHotkeys?.onGranted = { [weak self] in
+                        self?.player.panelNotice("Hotkeys while hovering: on", symbol: "keyboard", sticky: false)
+                    }
+                    self.hoverHotkeys?.askForPermission()   // lists Reel in Accessibility, switched off
+                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+                    self.hoverHotkeys?.start(eager: true)   // keeps checking, and switches on once allowed
+                }
             }
-            self.hoverHotkeys?.askForPermission()
-            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
-            self.hoverHotkeys?.start()     // keeps checking, and switches on once allowed
         }
     }
 

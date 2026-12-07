@@ -17,23 +17,80 @@ final class HoverHotkeys {
     init(player: PlayerController) { self.player = player }
 
     var isActive: Bool { tap != nil }
-    static var isTrusted: Bool { AXIsProcessTrusted() }
+    static var isTrusted: Bool {
+        #if REEL_TESTING
+        if let pretend = debugTrusted { return pretend }   // a test copy inherits the permission of whatever ran it
+        #endif
+        return AXIsProcessTrusted()
+    }
+    #if REEL_TESTING
+    nonisolated(unsafe) static var debugTrusted: Bool?
+    #endif
+
+    /// Called (on the main thread) when the hook goes live after waiting for the permission.
+    var onGranted: (() -> Void)?
 
     /// Starts now if permitted; otherwise starts as soon as the permission is granted.
-    func start() {
+    /// `eager`: the user has just been sent to Settings, so check every second instead of every three.
+    func start(eager: Bool = false) {
         if debugLog { print("hover: start, trusted=\(HoverHotkeys.isTrusted)"); fflush(stdout) }
+        retry?.invalidate(); retry = nil
         if install() { return }
         // not allowed yet: keep checking quietly and switch on once it is (asking is done by the setting)
-        retry?.invalidate()
-        retry = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] t in
-            if self?.install() == true { t.invalidate() }
+        retry = Timer.scheduledTimer(withTimeInterval: eager ? 1 : 3, repeats: true) { [weak self] t in
+            guard let self else { t.invalidate(); return }
+            if self.install() { t.invalidate(); self.retry = nil; self.onGranted?() }
         }
+    }
+
+    /// Why the hook can't run at launch, given the setting and what macOS says.
+    enum LaunchState: Equatable {
+        case fine                    // off, or on and permitted
+        case lostToUpdate            // on, but this is a different build from the last one that ran
+        case switchedOffInSettings   // on, same build as last time: the permission was taken away by hand
+    }
+
+    /// macOS ties the Accessibility permission to the exact build of an app that isn't signed with a
+    /// Developer ID, so every update leaves Reel listed and ticked in Settings but no longer permitted.
+    /// `lastVersion` is the version that ran last time (nil: a version from before Reel kept track).
+    static func launchState(wanted: Bool, trusted: Bool, lastVersion: String?, version: String?) -> LaunchState {
+        guard wanted, !trusted else { return .fine }
+        guard let version else { return .switchedOffInSettings }   // not an app bundle (a development run)
+        return lastVersion == version ? .switchedOffInSettings : .lostToUpdate
+    }
+
+    /// Removes Reel's entry from Privacy & Security → Accessibility, so a box left ticked for an older
+    /// build doesn't have to be removed by hand: asking again then lists Reel afresh, switched off, and
+    /// one click switches it on. Needs no password. False when macOS wouldn't (e.g. Reel isn't installed).
+    /// Blocks for a moment: call it off the main thread.
+    static func clearStalePermission() -> Bool {
+        guard let id = Bundle.main.bundleIdentifier, Bundle.main.bundleURL.pathExtension == "app" else { return false }
+        let r = Subprocess.run("/usr/bin/tccutil", ["reset", "Accessibility", id], timeout: 10)
+        if debugLog { print("hover: tccutil reset → \(r.ending) \(r.status)"); fflush(stdout) }
+        return r.ending == .finished && r.status == 0
     }
 
     /// Shows the system prompt that links to Privacy & Security → Accessibility.
     func askForPermission() {
         let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
         _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
+    }
+
+    static func permissionTitle(afterUpdate: Bool) -> String {
+        afterUpdate ? "Switch hotkeys while hovering back on?" : "One more step"
+    }
+
+    /// What the sheet says before sending the user to Settings. `cleared`: the old entry is gone, so
+    /// Reel will be listed switched off and a single click is all that's left.
+    static func permissionText(afterUpdate: Bool, cleared: Bool) -> String {
+        let how = cleared
+            ? "In System Settings → Privacy & Security → Accessibility, switch Reel on. It works again straight away."
+            : "In System Settings → Privacy & Security → Accessibility, switch Reel on. If Reel is already listed there and switched on, macOS is holding a permission for an older copy: select Reel, remove it with −, then add it again with +."
+        if afterUpdate {
+            return "Updating Reel made macOS switch this off: it gives the permission to one exact copy of an app. " + how
+        }
+        return "Reel's hotkeys can work while the mouse is over it and another app is active. macOS asks you to allow that first. " + how
+            + "\n\nReel only acts on its own hotkeys (Space, arrows, ⌘-arrows, F, L, M, S, V, [ ] = , .), and only while the mouse is over its window."
     }
 
     @discardableResult

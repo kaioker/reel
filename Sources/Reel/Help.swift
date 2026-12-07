@@ -22,7 +22,7 @@ final class HelpWindow: NSObject {
             ("⌥⌘↑ / ⌥⌘↓", "This track louder / quieter by 1 dB (its own volume, on top of Reel's)"),
             ("Headset / media keys", "Play/pause, next and previous track — AirPods taps, headset buttons, ⏯ ⏭ ⏮ keys, Control Center"),
             ("F  or  ⌃⌘F", "Full screen (Esc leaves)"),
-            ("Hover hotkeys", "Optional: Reel → Hotkeys While Hovering makes these keys work with the mouse over Reel even while another app is active"),
+            ("Hover hotkeys", "Optional: Reel → Hotkeys While Hovering makes these keys work with the mouse over Reel even while another app is active. After an update Reel asks you to switch it back on in System Settings (macOS forgets the permission)"),
         ]),
         ("Seeking & volume", [
             ("Right-drag ← →", "Seek — the whole video is the bar; the unplayed part dims"),
@@ -70,7 +70,7 @@ final class HelpWindow: NSObject {
             ("⌘V", "Pastes where the pointer is: a spot in the playlist adds it there, the video plays it now, elsewhere adds it to the end"),
             ("+  or  ⌘O", "Choose files"),
             ("⇧⌘O", "Open Location: type or paste a link — a video, or a stream such as a camera's rtsp:// address"),
-            ("Works with", "Video & audio files, direct links, YouTube videos and playlists, Bilibili, live streams, .m3u / .pls lists"),
+            ("Works with", "Video & audio files, direct links, YouTube videos and playlists, Bilibili, videos in posts on X (Twitter), live streams, .m3u / .pls lists"),
             ("Live streams", "HLS (.m3u8), DASH (.mpd), RTSP, RTMP, UDP / RTP, MPEG-TS and MJPEG over HTTP, internet radio. LIVE shows by the title; pause and play again to rejoin live; a dropped connection reconnects by itself"),
             ("Channel lists", ".m3u / .m3u8 / .pls lists (IPTV channels, radio stations) as files or links: each entry becomes a track, named from the list"),
             ("WebM", "Plays too; transparent WebM is see-through, with glass behind it while the playlist or window buttons show"),
@@ -242,7 +242,7 @@ final class AboutWindow: NSObject {
                     size: 13, alpha: 0.8), height: 36, gap: 16)
 
         // What it plays
-        let chips = ["Video & audio files", "YouTube", "Bilibili", "WebM", "Live streams", "Direct links"].map(chip)
+        let chips = ["Video & audio files", "YouTube", "Bilibili", "X (Twitter)", "WebM", "Live streams", "Direct links"].map(chip)
         var rows: [[NSView]] = [[]]
         var rowW: CGFloat = 0
         for c in chips {

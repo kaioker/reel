@@ -5,6 +5,7 @@
 #   scripts/test.sh                 everything
 #   scripts/test.sh level savefail  just these scenarios (names below)
 #   scripts/test.sh --tsan          also the stress scenario under Thread Sanitizer (slower)
+#   scripts/test.sh --online        also the scenarios that need the internet (posts on X)
 #
 # Windows open on the display named by REEL_SCREEN (default "HP"), with no sound. The scenarios run from a
 # renamed copy of the app ("ReelTest"), so they get their own settings instead of a developer's.
@@ -12,8 +13,8 @@
 setopt null_glob
 cd "$(dirname "$0")/.."
 ROOT=$PWD
-TSAN=0; ONLY=()
-for a in "$@"; do [[ $a == --tsan ]] && TSAN=1 || ONLY+=$a; done
+TSAN=0; ONLINE=0; ONLY=()
+for a in "$@"; do case $a in --tsan) TSAN=1;; --online) ONLINE=1;; *) ONLY+=$a;; esac; done
 
 W="${TMPDIR:-/tmp}/reel-tests"
 mkdir -p "$W/logs"
@@ -124,8 +125,17 @@ scenario whitelist "$W/demo.json" "REEL_WHITELIST_TEST=good=http://127.0.0.1:$PO
   "good: [1-9][0-9]* packets read" "evil: 0 packets read"
 kill $SERVER 2>/dev/null
 scenario access "$W/demo.json" "REEL_A11Y_TEST=1|REEL_PLAY=first" "controls without a name: 0" "Tab reaches: .*TrackTable" "MenuIconButton says"
+scenario hoverfix "$W/demo.json" "REEL_HOVERFIX_TEST=1" "at launch → lostToUpdate" \
+  "sheet says Switch hotkeys while hovering back on\? · buttons \[\"Leave Off\", \"Open Settings\"\]" \
+  "after Leave Off → setting off, menu unticked, hook stopped, toast 'Hotkeys while hovering: off'"
 scenario large "$W/large/lib" "REEL_LARGE_TEST=$W/large/files" "→ 10000 tracks" "→ 20000 tracks" "all within limits" "!TOO SLOW"
 scenario stress "$W/decoder.json" "REEL_STRESS_TEST=1" "stress: 120 actions"
+if (( ONLINE )); then   # real posts: one with a picture and a 30-second video (played), a short video, and X's short link to it
+  scenario xposts "$W/demo.json" "REEL_X_TEST=twitter.com/oshtru/status/1577855540407197696 https://x.com/CaptainAmerica/status/719944021058060289 https://t.co/GpgYi9xMJI" \
+    "x: 3 track\(s\) from 3 link\(s\)" "X · @CaptainAmerica · 719944021058060289\|0\|CaptainAmerica · 3\.2 s" \
+    "X · @oshtru · 1577855540407197696\|0\|oshtru · 30\.0 s · https://x.com/oshtru/status/1577855540407197696" \
+    "x: playing “gm .* at [0-9]\.[0-9] s, 720×900, macOS's player" "!at 0\.0 s"
+fi
 
 if (( TSAN )); then
   print -P "\n%BThread Sanitizer%b (stress scenario)"

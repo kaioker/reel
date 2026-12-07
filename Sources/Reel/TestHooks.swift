@@ -796,6 +796,57 @@ extension AppDelegate {
             var at = 0.0
             for (d, f) in steps { at += d; DispatchQueue.main.asyncAfter(deadline: .now() + at) { f(); fflush(stdout) } }
         }
+        if let links = TestEnv["REEL_X_TEST"] {
+            // Posts on X, against the real service (needs the network; scripts/test.sh --online): each link
+            // (separated by spaces) is added the way a paste is, then the first track is played.
+            let pl = self.player!
+            Task { @MainActor in
+                let found = await MediaResolver.tracks(forText: links)
+                for t in found { print("x: “\(t.displayName)” · \(t.subtitle) · \(t.source) · \(t.duration.map { String(format: "%.1f s", $0) } ?? "no length")\(t.loop ? " · loops" : "") · \(t.url?.absoluteString ?? "-")") }
+                print("x: \(found.count) track(s) from \(MediaResolver.linkCount(in: links)) link(s)")
+                guard let first = found.first else { fflush(stdout); NSApp.terminate(nil); return }
+                let p = Library.shared.playlists[0]
+                Library.shared.mutate(p.id) { $0.tracks.insert(contentsOf: found, at: 0) }
+                pl.panelPlay(playlist: p.id, track: first.id)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
+                    let size = pl.nativeSize.map { "\(Int($0.width))×\(Int($0.height))" } ?? "no picture"
+                    print(String(format: "x: playing “%@” at %.1f s, %@, %@", pl.currentTrack?.displayName ?? "-", pl.debugCurrentTime, size,
+                                 pl.backend === pl.avBackend ? "macOS's player" : "another player"))
+                    fflush(stdout); NSApp.terminate(nil)
+                }
+            }
+        }
+        if TestEnv["REEL_HOVERFIX_TEST"] != nil {
+            // An update cost Reel the Accessibility permission: Reel offers to switch hover hotkeys back on, and
+            // "Leave Off" turns the setting off. The test copy isn't an installed app, so nothing in Privacy &
+            // Security is touched (and it's told it has no permission, whatever the terminal running it has).
+            let pl = self.player!
+            HoverHotkeys.debugTrusted = false
+            Prefs.hoverHotkeys = true; self.hoverMenuItem?.state = .on
+            print("hoverfix: at launch → \(HoverHotkeys.launchState(wanted: true, trusted: HoverHotkeys.isTrusted, lastVersion: "26.49.03", version: "26.50.01"))")
+            self.requestHoverPermission(afterUpdate: true)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+                guard let sheet = pl.window.attachedSheet else { print("hoverfix: no sheet"); fflush(stdout); NSApp.terminate(nil); return }
+                var all: [NSView] = [sheet.contentView!], texts: [String] = [], buttons: [String] = []
+                while let v = all.popLast() {
+                    all += v.subviews
+                    if let b = v as? NSButton, !b.title.isEmpty { buttons.append(b.title) }
+                    else if let t = v as? NSTextField, !t.stringValue.isEmpty { texts.append(t.stringValue) }
+                }
+                print("hoverfix: sheet says \(texts.sorted { $0.count < $1.count }.first ?? "-") · buttons \(buttons.sorted())")
+                if TestEnv["REEL_HOVERFIX_TEST"] == "show" {   // left up for a few seconds, to look at
+                    let f = pl.window.frame, top = NSScreen.screens[0].frame.maxY
+                    print("hoverfix: window at \(Int(f.minX)),\(Int(top - f.maxY)) \(Int(f.width))×\(Int(f.height))"); fflush(stdout)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 6) { NSApp.terminate(nil) }
+                    return
+                }
+                pl.window.endSheet(sheet, returnCode: .alertSecondButtonReturn)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                    print("hoverfix: after Leave Off → setting \(Prefs.hoverHotkeys ? "on" : "off"), menu \(self.hoverMenuItem?.state == .on ? "ticked" : "unticked"), hook \(self.hoverHotkeys?.isActive == true ? "running" : "stopped"), toast '\(pl.toast.text)'")
+                    fflush(stdout); NSApp.terminate(nil)
+                }
+            }
+        }
         if ProcessInfo.processInfo.environment["REEL_A11Y_TEST"] != nil {
             // Accessibility: every button, field and table in the window (playlist open) and in the right-click menu
             // must have a name VoiceOver can say; the window must be reachable by keyboard (Tab).
@@ -1448,7 +1499,13 @@ extension AppDelegate {
         }
         if ProcessInfo.processInfo.environment["REEL_ABOUT_TEST"] != nil {
             AboutWindow.shared.show()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { NSApp.terminate(nil) }
+            // on the test display, next to the player (REEL_ABOUT_TEST=show keeps it up a little longer, to look at)
+            if let w = NSApp.windows.first(where: { $0.isVisible && $0 !== self.player.window && $0.contentView != nil && $0.frame.width > 200 }),
+               let screen = self.player.window.screen {
+                w.setFrameOrigin(NSPoint(x: screen.frame.midX - w.frame.width / 2, y: screen.frame.midY - w.frame.height / 2))
+                print("about: window at \(Int(w.frame.minX)),\(Int(NSScreen.screens[0].frame.maxY - w.frame.maxY)) \(Int(w.frame.width))×\(Int(w.frame.height))"); fflush(stdout)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + (TestEnv["REEL_ABOUT_TEST"] == "show" ? 6 : 2.5)) { NSApp.terminate(nil) }
         }
         if ProcessInfo.processInfo.environment["REEL_HELP_TEST"] != nil {
             HelpWindow.shared.show()

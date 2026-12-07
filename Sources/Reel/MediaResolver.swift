@@ -71,6 +71,12 @@ enum MediaResolver {
     static func tracks(forURL url: URL) async -> [Track] {
         if url.isFileURL { return tracks(forFiles: [url]) }
         if isBilibili(url) { return await bilibiliTracks(url) }
+        if let x = parseX(url) { return await xTracks(id: x.id, handle: x.handle, media: x.media) }
+        // t.co: X's short links (a post's own video link is one). Looked up once, then treated as what it leads to.
+        if isXShortLink(url) {
+            guard let target = await xShortLinkTarget(url), !isXShortLink(target) else { return [] }
+            return await tracks(forURL: target)
+        }
         if let yt = parseYouTube(url) {
             if let list = yt.list {
                 let items = await youtubePlaylist(list: list, videoID: yt.video)
@@ -104,14 +110,15 @@ enum MediaResolver {
         Track(kind: .local, source: url.absoluteString, autoTitle: url.deletingPathExtension().lastPathComponent)
     }
 
-    /// Accepts http(s) URLs, plus bare links for the sites we know (youtube.com/…, b23.tv/…, www.…)
+    /// Accepts http(s) URLs, plus bare links for the sites we know (youtube.com/…, b23.tv/…, x.com/…, www.…)
     /// so ordinary words in copied text never turn into bogus entries.
     static func normalizedURL(_ s: String) -> URL? {
         var str = s.trimmingCharacters(in: CharacterSet(charactersIn: "<>\"'()[],;"))
         if !str.contains("://") {
             let lower = str.lowercased()
             let known = ["www.", "youtube.com/", "m.youtube.com/", "music.youtube.com/", "youtu.be/",
-                         "bilibili.com/", "m.bilibili.com/", "b23.tv/"]
+                         "bilibili.com/", "m.bilibili.com/", "b23.tv/",
+                         "x.com/", "twitter.com/", "mobile.twitter.com/", "t.co/"]
             guard known.contains(where: { lower.hasPrefix($0) }) else { return nil }
             str = "https://" + str
         }
@@ -134,6 +141,9 @@ enum MediaResolver {
         if isBilibili(u), let m = u.path.firstMatch(of: #/(BV[0-9A-Za-z]{10})/#) {
             let page = URLComponents(url: u, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "p" }?.value ?? "1"
             return Track(kind: .bilibili, source: "\(m.1)|0|\(page)", autoTitle: name)   // part id looked up when played
+        }
+        if let x = parseX(u) {   // which file to play is looked up when it's played
+            return Track(kind: .twitter, source: xSource(id: x.id, position: x.media ?? 0, handle: x.handle), autoTitle: name)
         }
         if isStreamScheme(u) { return streamTrack(u, name: name) }
         guard let scheme = u.scheme?.lowercased(), ["http", "https"].contains(scheme) else { return nil }

@@ -226,3 +226,131 @@ import Testing
         #expect(spokenLabel("Shuffle") == "Shuffle")
     }
 }
+
+@Suite("Hover hotkeys after an update") struct HoverAfterUpdate {
+    @Test func whatLaunchFinds() {
+        func state(_ wanted: Bool, _ trusted: Bool, _ last: String?, _ now: String? = "26.50.01") -> HoverHotkeys.LaunchState {
+            HoverHotkeys.launchState(wanted: wanted, trusted: trusted, lastVersion: last, version: now)
+        }
+        #expect(state(false, false, "26.49.03") == .fine)                    // the setting is off: nothing to say
+        #expect(state(true, true, "26.49.03") == .fine)                      // still permitted
+        #expect(state(true, false, "26.49.03") == .lostToUpdate)             // first run of a new version
+        #expect(state(true, false, nil) == .lostToUpdate)                    // updated from a version that kept no track
+        #expect(state(true, false, "26.50.01") == .switchedOffInSettings)    // same version as last time
+        #expect(state(true, false, "26.49.03", nil) == .switchedOffInSettings)   // a development run, not an app
+    }
+
+    @Test func whatTheSheetSays() {
+        let cleared = HoverHotkeys.permissionText(afterUpdate: true, cleared: true)
+        #expect(cleared.contains("Updating Reel") && cleared.contains("switch Reel on") && !cleared.contains("remove it"))
+        // when macOS wouldn't clear the old entry, the by-hand way is still explained
+        #expect(HoverHotkeys.permissionText(afterUpdate: true, cleared: false).contains("remove it with −"))
+        #expect(!HoverHotkeys.permissionText(afterUpdate: false, cleared: true).contains("Updating"))
+    }
+}
+
+@Suite("Posts on X (Twitter)") struct XPosts {
+    private func u(_ s: String) -> URL { URL(string: s)! }
+
+    @Test func linksToPosts() {
+        let a = MediaResolver.parseX(u("https://x.com/NASA/status/1623739803874349067?s=20&t=abc"))
+        #expect(a?.id == "1623739803874349067" && a?.handle == "NASA" && a?.media == nil)
+        let b = MediaResolver.parseX(u("https://mobile.twitter.com/some_one/status/719944021058060289/video/2"))
+        #expect(b?.id == "719944021058060289" && b?.handle == "some_one" && b?.media == 2)
+        #expect(MediaResolver.parseX(u("https://twitter.com/i/web/status/20"))?.handle == nil)
+        #expect(MediaResolver.parseX(u("https://x.com/i/status/20/"))?.id == "20")
+        #expect(MediaResolver.parseX(u("https://www.vxtwitter.com/a/statuses/123/photo/1"))?.id == "123")
+        for notAPost in ["https://x.com/NASA", "https://x.com/NASA/status/abc", "https://x.com/NASA/status/12x", "https://x.com/search?q=status/123",
+                         "https://notx.com/a/status/123", "https://x.com.evil.example/a/status/123", "ftp://x.com/a/status/123"] {
+            #expect(MediaResolver.parseX(u(notAPost)) == nil, "\(notAPost)")
+        }
+        // pasted without https://, and X's short links
+        #expect(MediaResolver.normalizedURL("x.com/NASA/status/20") != nil && MediaResolver.normalizedURL("twitter.com/a/status/20") != nil)
+        #expect(MediaResolver.isXShortLink(u("https://t.co/GpgYi9xMJI")) && !MediaResolver.isXShortLink(u("https://t.co/")))
+        #expect(MediaResolver.linkCount(in: "look https://x.com/NASA/status/20 and t.co/abc") == 2)
+    }
+
+    @Test func theKeyTheEmbedServiceExpects() {
+        // (what JavaScript gives for ((Number(id) / 1e15) * Math.PI).toString(36) with zeros and the point removed)
+        for (id, token) in [("719944021058060289", "1qtrrnvqpw"), ("1623739803874349067", "3xp4n8gajy"), ("20", "6dq1a2xwd93"),
+                            ("1577855540407197696", "3toz99oivuy"), ("1001551623938805763", "2fegtisuq5")] {
+            #expect(MediaResolver.xToken(id) == token, "\(id)")
+        }
+        for (value, text) in [(0.0, "0"), (0.5, "0.i"), (255, "73"), (1.0 / 3, "0.c"), (Double.pi, "3.53i5ab8p5f"),
+                              (35.999999999999996, "z.zzzzzzzzz"), (4503599627370495.5, "18ce53un18f.i"), (0.1, "0.3lllllllllm"),
+                              (1295.9999999999998, "zz.zzzzzzzzd")] {
+            #expect(MediaResolver.base36(value) == text, "\(value)")
+        }
+    }
+
+    private func media(_ type: String, _ files: [(String, Int?, String)], ms: Int? = nil) -> String {
+        let variants = files.map { "{\"content_type\":\"\($0.0)\"\($0.1.map { ",\"bitrate\":\($0)" } ?? ""),\"url\":\"\($0.2)\"}" }.joined(separator: ",")
+        return type == "photo" ? "{\"type\":\"photo\",\"media_url_https\":\"https://pbs.twimg.com/media/a.jpg\"}"
+            : "{\"type\":\"\(type)\",\"video_info\":{\(ms.map { "\"duration_millis\":\($0)," } ?? "")\"variants\":[\(variants)]}}"
+    }
+    private func post(id: String = "1577855540407197696", text: String, range: [Int]? = nil, media: [String], extra: String = "") -> Data {
+        let r = range.map { ",\"display_text_range\":[\($0[0]),\($0[1])]" } ?? ""
+        return Data("{\"__typename\":\"Tweet\",\"id_str\":\"\(id)\",\"text\":\"\(text)\"\(r),\"user\":{\"name\":\"Oshtru \",\"screen_name\":\"oshtru\"},\"mediaDetails\":[\(media.joined(separator: ","))]\(extra)}".utf8)
+    }
+    private let files: [(String, Int?, String)] = [
+        ("application/x-mpegURL", nil, "https://video.twimg.com/ext_tw_video/1/pu/pl/a.m3u8?tag=12"),
+        ("video/mp4", 632000, "https://video.twimg.com/ext_tw_video/1/pu/vid/320x400/a.mp4?tag=12"),
+        ("video/mp4", 2176000, "https://video.twimg.com/ext_tw_video/1/pu/vid/720x900/c.mp4?tag=12"),
+        ("video/mp4", 950000, "https://video.twimg.com/ext_tw_video/1/pu/vid/480x600/b.mp4?tag=12")]
+
+    @Test func aPostWithAPictureAndAVideo() throws {
+        let data = post(text: "@someone gm ✨️ now I can post image &amp; video.\\nnice update. https://t.co/cG7XgiINOm", range: [9, 61],
+                        media: [media("photo", []), media("video", files, ms: 30030)])
+        let p = try #require(MediaResolver.parseXPost(data))
+        #expect(p.author == "Oshtru" && p.handle == "oshtru" && p.text == "gm ✨️ now I can post image & video. nice update.")
+        #expect(p.videos == [.init(position: 2, url: u("https://video.twimg.com/ext_tw_video/1/pu/vid/720x900/c.mp4?tag=12"), duration: 30.03, isGIF: false)])
+        let t = MediaResolver.xTracks(from: p, handle: nil, media: nil)
+        #expect(t.count == 1 && t[0].kind == .twitter && t[0].source == "1577855540407197696|0|oshtru" && t[0].isWellFormed)
+        #expect(t[0].displayName == "gm ✨️ now I can post image & video. nice update." && t[0].duration == 30.03 && !t[0].loop)
+        #expect(t[0].subtitle == "X · @oshtru" && t[0].url?.absoluteString == "https://x.com/oshtru/status/1577855540407197696")
+        // an exported playlist carries the link to the post, and reading it back gives the same track
+        let back = try #require(MediaResolver.track(fromSource: t[0].url!.absoluteString, name: "Kept name"))
+        #expect(back.kind == .twitter && back.source == t[0].source && back.displayName == "Kept name")
+    }
+
+    @Test func severalVideosAndGIFs() throws {
+        let gif = media("animated_gif", [("video/mp4", 0, "https://video.twimg.com/tweet_video/g.mp4")])
+        let p = try #require(MediaResolver.parseXPost(post(text: "https://t.co/abc", media: [media("video", files, ms: 5000), gif])))
+        #expect(p.videos.map(\.position) == [1, 2] && p.videos[1].isGIF && p.videos[1].duration == nil)
+        let all = MediaResolver.xTracks(from: p, handle: nil, media: nil)
+        #expect(all.map(\.displayName) == ["Oshtru on X (1 of 2)", "Oshtru on X (2 of 2)"])     // a post with no words
+        #expect(all.map(\.source) == ["1577855540407197696|1|oshtru", "1577855540407197696|2|oshtru"] && all[1].loop && !all[0].loop)
+        #expect(all[1].url?.absoluteString == "https://x.com/oshtru/status/1577855540407197696/video/2")
+        #expect(MediaResolver.xTracks(from: p, handle: nil, media: 2).map(\.source) == ["1577855540407197696|2|oshtru"])   // …/video/2
+        #expect(MediaResolver.xTracks(from: p, handle: nil, media: 7).count == 2)               // no such one: offer them all
+        #expect(MediaResolver.parseX(all[1].url!)?.media == 2)
+    }
+
+    @Test func postsWithNothingToPlay() throws {
+        #expect(MediaResolver.parseXPost(Data(#"{"__typename":"TweetTombstone","tombstone":{"text":{"text":"This post is unavailable."}}}"#.utf8)) == nil)
+        #expect(MediaResolver.parseXPost(Data("<html>".utf8)) == nil && MediaResolver.parseXPost(Data("{}".utf8)) == nil)
+        let words = try #require(MediaResolver.parseXPost(post(text: "just words", media: [media("photo", [])])))
+        #expect(words.videos.isEmpty && MediaResolver.xTracks(from: words, handle: "oshtru", media: nil).isEmpty)
+        // only files served over https count, and a post with only an HLS stream still plays
+        #expect(MediaResolver.bestXVariant([["content_type": "video/mp4", "bitrate": 9, "url": "file:///etc/hosts"],
+                                            ["content_type": "video/mp4", "bitrate": 1, "url": "https://video.twimg.com/a.mp4"]])
+                == u("https://video.twimg.com/a.mp4"))
+        #expect(MediaResolver.bestXVariant([["content_type": "application/x-mpegURL", "url": "https://video.twimg.com/a.m3u8"]]) == u("https://video.twimg.com/a.m3u8"))
+        #expect(MediaResolver.bestXVariant([["content_type": "video/mp4", "url": "javascript:alert(1)"]]) == nil)
+    }
+
+    @Test func aPostQuotingOneWithAVideo() throws {
+        let quoted = ",\"quoted_tweet\":{\"id_str\":\"99\",\"text\":\"the original\",\"user\":{\"name\":\"First\",\"screen_name\":\"first\"},\"mediaDetails\":[\(media("video", files, ms: 1000))]}"
+        let p = try #require(MediaResolver.parseXPost(post(text: "look at this", media: [], extra: quoted)))
+        #expect(p.id == "1577855540407197696" && p.handle == "oshtru" && p.author == "First" && p.text == "the original" && p.videos.count == 1)
+    }
+
+    @Test func tracksMustLookLikeReelMadeThem() {
+        func t(_ s: String) -> Track { Track(kind: .twitter, source: s, autoTitle: "x") }
+        #expect(t("20|0|").isWellFormed && t("1577855540407197696|2|oshtru").isWellFormed)
+        for bad in ["", "20", "abc|0|", "20|0|../../x", "20|0|a b", "20|x|", "https://x.com/a/status/20", "20|0|name|more"] {
+            #expect(!t(bad).isWellFormed, "\(bad)")
+        }
+        #expect(t("20|0|").subtitle == "X (Twitter)" && t("20|0|").url?.absoluteString == "https://x.com/i/web/status/20")
+    }
+}

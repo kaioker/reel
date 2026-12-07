@@ -393,6 +393,17 @@ final class PlayerController: NSObject, NSWindowDelegate, BackendDelegate, Playl
                 self.showMessage("")
                 self.avBackend.loadURL(url, headers: ["User-Agent": MediaResolver.browserUA, "Referer": "https://www.bilibili.com/"])
             }
+        case .twitter:
+            use(avBackend)
+            avBackend.stop()
+            showMessage("Loading…")
+            Task { @MainActor in
+                let url = await MediaResolver.xVideo(track.source)
+                guard token == self.loadToken else { return }
+                guard let url else { self.backendFailed("X didn't return a video for this post"); return }
+                self.showMessage("")
+                self.avBackend.loadURL(url)
+            }
         case .remote where track.needsInAppDecoder:
             // RTSP, RTMP, UDP, RTP and DASH: macOS's player doesn't speak these, Reel's own decoder does
             guard let url = track.url else { return }

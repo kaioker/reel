@@ -6,6 +6,7 @@ enum TrackKind: String, Codable {
     case remote     // direct media URL (mp4, m3u8, mp3 ...) or a stream (rtsp://, rtmp://, udp:// ...)
     case youtube    // YouTube video id
     case bilibili   // "BVxxxx|cid|page" (or "av123|cid|page")
+    case twitter    // a post on X (Twitter): "post id|media position|handle" (see MediaResolver+X)
 }
 
 struct Track: Codable, Identifiable, Equatable {
@@ -52,7 +53,7 @@ struct Track: Codable, Identifiable, Equatable {
     }
 
     /// A track as Reel would make it: a local file is a file link, a link is http(s) or a stream protocol, a
-    /// YouTube or Bilibili track is an id. Tracks read from a playlist file that aren't are rebuilt from their
+    /// YouTube, Bilibili or X track is an id. Tracks read from a playlist file that aren't are rebuilt from their
     /// plain link (with the same rules) or left out.
     var isWellFormed: Bool {
         switch kind {
@@ -62,6 +63,7 @@ struct Track: Codable, Identifiable, Equatable {
             return ["http", "https"].contains(s) ? u.host != nil : MediaResolver.isStreamScheme(u)
         case .youtube: return source.wholeMatch(of: #/[A-Za-z0-9_-]{6,20}/#) != nil
         case .bilibili: return source.wholeMatch(of: #/(BV[0-9A-Za-z]{10}|av[0-9]+)\|[0-9]*\|[0-9]+/#) != nil
+        case .twitter: return source.wholeMatch(of: #/[0-9]{1,20}\|[0-9]{1,2}\|[A-Za-z0-9_]{0,15}/#) != nil
         }
     }
 
@@ -81,6 +83,7 @@ struct Track: Codable, Identifiable, Equatable {
         case .local: return "Local file"
         case .youtube: return "YouTube"
         case .bilibili: return "Bilibili"
+        case .twitter: return MediaResolver.xParts(source)?.handle.map { "X · @\($0)" } ?? "X (Twitter)"
         case .remote:
             let u = URL(string: source)
             // (udp://@:1234 listens on a port rather than naming a host)
@@ -98,6 +101,7 @@ struct Track: Codable, Identifiable, Equatable {
             let parts = source.split(separator: "|").map(String.init)
             let page = parts.count > 2 ? parts[2] : "1"
             return URL(string: "https://www.bilibili.com/video/\(parts.first ?? "")/?p=\(page)")
+        case .twitter: return MediaResolver.xLink(source)
         }
     }
 }
@@ -536,6 +540,12 @@ enum Prefs {
     static var hoverHotkeys: Bool {
         get { UserDefaults.standard.object(forKey: "hoverHotkeys") as? Bool ?? HoverHotkeys.isTrusted }
         set { UserDefaults.standard.set(newValue, forKey: "hoverHotkeys") }
+    }
+    /// The version of Reel that ran last time (nil before the first run of a version that keeps track):
+    /// how Reel tells "an update cost me a permission" from "it was switched off in Settings".
+    static var lastRunVersion: String? {
+        get { UserDefaults.standard.string(forKey: "lastRunVersion") }
+        set { UserDefaults.standard.set(newValue, forKey: "lastRunVersion") }
     }
     static var volume: Float {
         get {
