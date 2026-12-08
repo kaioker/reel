@@ -36,6 +36,18 @@ struct Track: Codable, Identifiable, Equatable {
     /// This track's own volume, in dB relative to Reel's volume (levels a loud or quiet track against the rest).
     var levelDB: Double? = nil
     var level: Double { levelDB ?? 0 }
+    /// The part of the picture that isn't black bars, found while it played: [x, y, width, height] as fractions
+    /// of the frame, from the top-left. Nil when there are none (or it hasn't played yet). See Letterbox.
+    var crop: [Double]? = nil
+    var cropRect: CGRect? {
+        get {
+            guard let c = crop, c.count == 4 else { return nil }
+            return Letterbox.valid(CGRect(x: c[0], y: c[1], width: c[2], height: c[3]))
+        }
+        set {
+            crop = Letterbox.valid(newValue).map { r in [r.minX, r.minY, r.width, r.height].map { (Double($0) * 10000).rounded() / 10000 } }
+        }
+    }
     var isLive: Bool { live == true }
 
     /// A link to a stream rather than a file: live (or possibly live), so never opened twice (no second
@@ -532,6 +544,11 @@ enum Prefs {
     static var alwaysOnTop: Bool {
         get { UserDefaults.standard.object(forKey: "alwaysOnTop") as? Bool ?? true }   // on unless you turn it off
         set { UserDefaults.standard.set(newValue, forKey: "alwaysOnTop") }
+    }
+    /// Black bars that are part of a video's picture are cut, and the window takes the shape of what's left.
+    static var cropBars: Bool {
+        get { UserDefaults.standard.object(forKey: "cropBars") as? Bool ?? true }   // on unless you turn it off
+        set { UserDefaults.standard.set(newValue, forKey: "cropBars") }
     }
     /// The volume *level* you see as a percentage (0…1, perceptual — see `Loudness`).
     /// Older versions stored the raw gain under "volume"; that's converted so it sounds the same.

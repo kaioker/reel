@@ -17,6 +17,8 @@ protocol BackendDelegate: AnyObject {
     func backendNotice(_ text: String)
     /// A seek the file wouldn't do; playback carried on from where it was.
     func backendSeekFailed()
+    /// What a frame just looked at shows of the picture's edges (see Letterbox; nil: a dark frame), `time` seconds in.
+    func backendPicture(_ found: Letterbox.Frame?, at time: Double)
 }
 
 protocol PlayerBackend: AnyObject {
@@ -46,6 +48,9 @@ protocol PlayerBackend: AnyObject {
     func selectAudioTrack(_ i: Int)
     /// A live stream: no end and no timeline to seek in. Pausing it and playing again rejoins it live.
     var isLive: Bool { get }
+    /// Looks at a frame now and then, while playing, and reports where its picture was (`backendPicture`),
+    /// so black bars can be cut.
+    var watchPicture: Bool { get set }
 }
 
 extension PlayerBackend {
@@ -100,6 +105,11 @@ final class AVBackend: NSObject, PlayerBackend {
     let boost = TrackLevel.TapState()
     private var audioTrack: AVAssetTrack?
     private weak var boostedItem: AVPlayerItem?
+    /// For looking at frames (black bars): a second outlet for the item's frames.
+    var watchPicture = true { didSet { if watchPicture != oldValue { attachPictureOutput() } } }
+    private var pictureOutput: AVPlayerItemVideoOutput?
+    private var pictureTimer: Timer?
+    private var picturesTaken = 0, pictureTicks = 0
 
     override init() {
         super.init()
@@ -111,6 +121,40 @@ final class AVBackend: NSObject, PlayerBackend {
         rateObs = player.observe(\.timeControlStatus) { [weak self] _, _ in
             DispatchQueue.main.async { self?.delegate?.backendStateChanged() }
         }
+        let t = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in self?.lookAtPicture() }
+        RunLoop.main.add(t, forMode: .common)
+        pictureTimer = t
+    }
+
+    private func attachPictureOutput() {
+        guard let item = player.currentItem else { pictureOutput = nil; return }
+        if let old = pictureOutput { item.remove(old); pictureOutput = nil }
+        guard watchPicture else { return }
+        // (asked for as plain 8-bit video frames: left to itself the decoder hands out a packed format that can't be read)
+        let out = AVPlayerItemVideoOutput(pixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange])
+        item.add(out)
+        pictureOutput = out
+        picturesTaken = 0
+    }
+
+    /// A few times a second for the first ten seconds of a video, then once a second: while it plays, the
+    /// frame on screen is checked for black bars.
+    private func lookAtPicture() {
+        pictureTicks += 1
+        guard watchPicture, hasVideo, let out = pictureOutput, let item = player.currentItem, item.status == .readyToPlay,
+              player.timeControlStatus == .playing, picturesTaken < 40 || pictureTicks % 4 == 0 else { return }
+        let t = item.currentTime()
+        guard out.hasNewPixelBuffer(forItemTime: t), let frame = out.copyPixelBuffer(forItemTime: t, itemTimeForDisplay: nil) else {
+            if debugLog, picturesTaken == 0 { print("letterbox: no frame yet (new=\(out.hasNewPixelBuffer(forItemTime: t)))"); fflush(stdout) }
+            return
+        }
+        picturesTaken += 1
+        if debugLog, picturesTaken == 1 {
+            let f = CVPixelBufferGetPixelFormatType(frame)
+            print("letterbox: frames are \(String(bytes: [24, 16, 8, 0].map { UInt8((f >> $0) & 255) }, encoding: .ascii) ?? "?") \(CVPixelBufferGetWidth(frame))×\(CVPixelBufferGetHeight(frame))"); fflush(stdout)
+        }
+        delegate?.backendPicture(Letterbox.frame(of: frame), at: t.seconds)
     }
 
     var currentTime: Double { player.currentTime().seconds.isFinite ? player.currentTime().seconds : 0 }
@@ -207,6 +251,7 @@ final class AVBackend: NSObject, PlayerBackend {
             self?.delegate?.backendDidEnd()
         }
         player.replaceCurrentItem(with: item)
+        attachPictureOutput()
         if autoplay { player.play() } else { player.pause() }
     }
 
@@ -237,6 +282,7 @@ final class AVBackend: NSObject, PlayerBackend {
     }
     func stop() {
         player.pause()
+        pictureOutput = nil
         player.replaceCurrentItem(with: nil)
     }
     func step(frames: Int) {
@@ -262,10 +308,65 @@ final class AVBackend: NSObject, PlayerBackend {
 
 // MARK: - HTML5 <video> in WebKit (WebM and other formats AVFoundation can't open)
 
+/// Looks for black bars in a video playing inside a web view, whose frames can't be read directly: a small
+/// picture of the view is taken now and then (twice a second for the first eight seconds, then every two:
+/// each one costs WebKit a little work).
+final class WebPictureWatcher {
+    private weak var web: WKWebView?
+    private var timer: Timer?
+    private var busy = false, taken = 0, ticks = 0
+    var enabled = true
+    /// How long it must have been playing before a picture counts: YouTube lays the video's title and a few
+    /// buttons over the picture for the first seconds after it starts or resumes, and those aren't picture.
+    var settle = 0.0
+    private var playingSince: Date?
+    /// Asked before each picture: is it playing, and how far in?
+    var playingAt: () -> Double? = { nil }
+    var report: (Letterbox.Frame?, Double) -> Void = { _, _ in }
+
+    init(_ web: WKWebView) {
+        self.web = web
+        let t = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in self?.look() }
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+    }
+    deinit { timer?.invalidate() }
+
+    /// A new video: back to looking often.
+    func restart() { taken = 0; playingSince = nil }
+
+    private func look() {
+        ticks += 1
+        guard let time = playingAt() else { playingSince = nil; return }
+        let since = playingSince ?? Date()
+        playingSince = since
+        guard enabled, !busy, Date().timeIntervalSince(since) >= settle, taken < 16 || ticks % 4 == 0,
+              let web, web.window != nil, web.bounds.width >= 32 else { return }
+        busy = true
+        let cfg = WKSnapshotConfiguration()
+        cfg.snapshotWidth = NSNumber(value: 480)
+        cfg.afterScreenUpdates = false
+        web.takeSnapshot(with: cfg) { [weak self] image, _ in
+            guard let self else { return }
+            self.busy = false
+            guard self.enabled, let cg = image?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
+            self.taken += 1
+            self.report(Letterbox.frame(of: cg), time)
+        }
+    }
+}
+
 final class HTMLVideoBackend: NSObject, PlayerBackend, WKScriptMessageHandler {
     var autoplay = true
     weak var delegate: BackendDelegate?
     private let web: WKWebView
+    private lazy var pictures: WebPictureWatcher = {
+        let w = WebPictureWatcher(web)
+        w.playingAt = { [weak self] in self.flatMap { $0.isPlaying ? $0.currentTime : nil } }
+        w.report = { [weak self] box, t in self?.delegate?.backendPicture(box, at: t) }
+        return w
+    }()
+    var watchPicture = true { didSet { pictures.enabled = watchPicture } }
     var view: NSView { web }
     private(set) var currentTime: Double = 0
     private(set) var duration: Double = 0
@@ -293,6 +394,7 @@ final class HTMLVideoBackend: NSObject, PlayerBackend, WKScriptMessageHandler {
     func load(_ track: Track) {
         guard let url = track.url else { delegate?.backendFailed("Bad URL"); return }
         currentTime = 0; duration = track.duration ?? 0; playing = false
+        pictures.enabled = watchPicture; pictures.restart()
         isLocal = url.isFileURL
         let src = url.absoluteString.replacingOccurrences(of: "\"", with: "%22")
         let html = """
@@ -373,6 +475,14 @@ final class YouTubeBackend: NSObject, PlayerBackend, WKScriptMessageHandler, WKN
     var autoplay = true
     weak var delegate: BackendDelegate?
     private let web: WKWebView
+    private lazy var pictures: WebPictureWatcher = {
+        let w = WebPictureWatcher(web)
+        w.settle = 5
+        w.playingAt = { [weak self] in self.flatMap { $0.isPlaying ? $0.currentTime : nil } }
+        w.report = { [weak self] box, t in self?.delegate?.backendPicture(box, at: t) }
+        return w
+    }()
+    var watchPicture = true { didSet { pictures.enabled = watchPicture } }
     var view: NSView { web }
     private(set) var currentTime: Double = 0
     private(set) var duration: Double = 0
@@ -418,6 +528,7 @@ final class YouTubeBackend: NSObject, PlayerBackend, WKScriptMessageHandler, WKN
     }
 
     func load(_ track: Track) {
+        pictures.enabled = watchPicture; pictures.restart()
         currentTime = 0; duration = track.duration ?? 0
         hasTrack = true
         captionTracks = []; captionCode = nil

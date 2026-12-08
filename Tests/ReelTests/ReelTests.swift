@@ -354,3 +354,153 @@ import Testing
         #expect(t("20|0|").subtitle == "X (Twitter)" && t("20|0|").url?.absoluteString == "https://x.com/i/web/status/20")
     }
 }
+
+@Suite("Black bars in the picture") struct BlackBars {
+    /// A frame of 8-bit brightness: black (16) with `picture` (a rectangle in pixels) lit, plus a few stray bright
+    /// pixels, or (`spot`) a lit disc on black: a figure on a dark stage.
+    private func frame(_ w: Int, _ h: Int, picture: CGRect? = nil, spot: (x: Int, y: Int, r: Int)? = nil, value: UInt8 = 120,
+                       noise: [(Int, Int)] = []) -> Letterbox.Frame? {
+        var px = [UInt8](repeating: 16, count: w * h)
+        if let r = picture {
+            for y in Int(r.minY)..<Int(r.maxY) { for x in Int(r.minX)..<Int(r.maxX) { px[y * w + x] = value } }
+        }
+        if let s = spot {
+            for y in (s.y - s.r)...(s.y + s.r) { for x in (s.x - s.r)...(s.x + s.r) where (x - s.x) * (x - s.x) + (y - s.y) * (y - s.y) <= s.r * s.r { px[y * w + x] = value } }
+        }
+        for (x, y) in noise { px[y * w + x] = 255 }
+        return px.withUnsafeBufferPointer { Letterbox.frame($0.baseAddress!, width: w, height: h, bytesPerRow: w, step: 1, channels: [0], black: 26) }
+    }
+    private func close(_ a: CGRect?, _ b: CGRect, _ tolerance: Double = 0.002) -> Bool {
+        guard let a else { return false }
+        return abs(a.minX - b.minX) < tolerance && abs(a.minY - b.minY) < tolerance && abs(a.maxX - b.maxX) < tolerance && abs(a.maxY - b.maxY) < tolerance
+    }
+
+    @Test func findingThePictureInAFrame() {
+        // 2.39:1 in 1920×1080: 138 rows of bar above and below
+        let film = frame(1920, 1080, picture: CGRect(x: 0, y: 138, width: 1920, height: 804))
+        #expect(close(film?.box, CGRect(x: 0, y: 138.0 / 1080, width: 1, height: 804.0 / 1080)) && film?.edges == .all)
+        // 4:3 in 16:9: bars down the sides
+        #expect(close(frame(1280, 720, picture: CGRect(x: 160, y: 0, width: 960, height: 720))?.box, CGRect(x: 0.125, y: 0, width: 0.75, height: 1)))
+        #expect(close(frame(1280, 720, picture: CGRect(x: 0, y: 0, width: 1280, height: 720))?.box, Letterbox.whole))
+        #expect(frame(1280, 720) == nil)                                                                    // a black frame says nothing
+        #expect(frame(1280, 720, picture: CGRect(x: 0, y: 92, width: 1280, height: 536), value: 24) == nil)  // nor a very dark one
+        // a couple of stray bright pixels in the bars aren't picture
+        #expect(close(frame(1280, 720, picture: CGRect(x: 0, y: 92, width: 1280, height: 536), noise: [(8, 4), (640, 700)])?.box,
+                      CGRect(x: 0, y: 92.0 / 720, width: 1, height: 536.0 / 720)))
+        #expect(frame(8, 8, picture: CGRect(x: 0, y: 0, width: 8, height: 8)) == nil)                         // too small to judge
+    }
+
+    @Test func aFigureOnADarkStageHasNoPictureEdges() {
+        // lit in the middle, dark all round — like bars on every side, but it trails off instead of ending in a line
+        let stage = frame(1280, 720, spot: (640, 360, 200))
+        #expect(close(stage?.box, CGRect(x: 440.0 / 1280, y: 160.0 / 720, width: 401.0 / 1280, height: 401.0 / 720)) && stage?.edges == [])
+        // a wide film in a night scene: lit along the top edge of the picture, dark at the bottom of it
+        var px = [UInt8](repeating: 16, count: 1280 * 720)
+        for y in 92..<400 { for x in 0..<1280 where y < 200 || (x > 500 && x < 700) { px[y * 1280 + x] = 90 } }
+        let night = px.withUnsafeBufferPointer { Letterbox.frame($0.baseAddress!, width: 1280, height: 720, bytesPerRow: 1280, step: 1, channels: [0], black: 26) }
+        #expect(night?.edges.contains(.top) == true && night?.edges.contains(.bottom) == false)
+    }
+
+    @Test func colourFramesAndDeepOnes() {
+        // BGRA: pure blue is picture, though it's dim as brightness goes
+        var bgra = [UInt8](repeating: 0, count: 64 * 64 * 4)
+        for y in 16..<48 { for x in 0..<64 { bgra[(y * 64 + x) * 4] = 200 } }
+        let b = bgra.withUnsafeBufferPointer { Letterbox.frame($0.baseAddress!, width: 64, height: 64, bytesPerRow: 256, step: 4, channels: [0, 1, 2], black: 12) }
+        #expect(close(b?.box, CGRect(x: 0, y: 0.25, width: 1, height: 0.5)))
+        // 10-bit: two bytes a sample, the high one second
+        var deep = [UInt8](repeating: 0, count: 64 * 64 * 2)
+        for i in 0..<(64 * 64) { deep[i * 2] = 0xC0; deep[i * 2 + 1] = 16 }
+        for y in 0..<64 { for x in 8..<56 { deep[(y * 64 + x) * 2 + 1] = 150 } }
+        let d = deep.withUnsafeBufferPointer { Letterbox.frame($0.baseAddress!, width: 64, height: 64, bytesPerRow: 128, step: 2, channels: [1], black: 26) }
+        #expect(close(d?.box, CGRect(x: 0.125, y: 0, width: 0.75, height: 1)))
+    }
+
+    private let wide = CGRect(x: 0, y: 0.128, width: 1, height: 0.744)
+    private func f(_ box: CGRect, _ edges: Letterbox.Sides = .all) -> Letterbox.Frame { Letterbox.Frame(box, edges: edges) }
+
+    @Test func barsThatHoldStillAreCut() {
+        var t = LetterboxTracker()
+        var changes: [(Double, CGRect)] = []
+        for i in 0..<12 { let at = Double(i) * 0.25; if let c = t.add(f(wide), at: at) { changes.append((at, c)) } }
+        #expect(changes.count == 1 && changes[0].0 == 1.5 && changes[0].1 == wide)     // six frames and a second and a half
+        #expect(t.crop == wide)
+        // black frames and a full picture: nothing to cut, ever
+        var none = LetterboxTracker()
+        for i in 0..<60 { #expect(none.add(i % 3 == 0 ? nil : f(Letterbox.whole), at: Double(i) * 0.25) == nil) }
+        // bars too thin to bother with (1% of the height)
+        var thin = LetterboxTracker()
+        for i in 0..<40 { #expect(thin.add(f(CGRect(x: 0, y: 0.005, width: 1, height: 0.99)), at: Double(i) * 0.25) == nil) }
+        // bars all round (a 4:3 picture, letterboxed, in a 16:9 frame) are cut just the same
+        var boxed = LetterboxTracker()
+        let window = CGRect(x: 0.125, y: 0.1, width: 0.75, height: 0.8)
+        for i in 0..<12 { _ = boxed.add(f(window), at: Double(i) * 0.25) }
+        #expect(boxed.crop == window)
+    }
+
+    @Test func aDarkSceneIsNotBars() {
+        // a figure on a black stage, however long it stays put: no side ends like a picture, so nothing is cut
+        var stage = LetterboxTracker()
+        let spot = CGRect(x: 0.3, y: 0.2, width: 0.4, height: 0.6)
+        for i in 0..<200 { #expect(stage.add(f(spot, []), at: Double(i) * 0.25) == nil) }
+        // a wide film's night scene: the top of the picture shows its edge, the bottom of it is dark. The bottom bar
+        // is taken to match the top one; the dark part of the picture stays.
+        var night = LetterboxTracker()
+        for i in 0..<12 { _ = night.add(f(CGRect(x: 0, y: 0.128, width: 1, height: 0.4), [.top, .left, .right]), at: Double(i) * 0.25) }
+        #expect(night.crop == wide)
+        // paused (the same moment again and again): no time passes, nothing is decided
+        var paused = LetterboxTracker()
+        for _ in 0..<50 { #expect(paused.add(f(wide), at: 3) == nil) }
+        // a seek isn't time spent watching the bars hold still
+        var seeking = LetterboxTracker()
+        for i in 0..<5 { #expect(seeking.add(f(wide), at: Double(i) * 600) == nil) }
+    }
+
+    @Test func pictureInTheBarsShowsAtOnce() {
+        var t = LetterboxTracker(remembered: wide)
+        #expect(t.crop == wide)                                                       // from the last time it played
+        #expect(t.add(f(wide), at: 0) == nil && t.add(nil, at: 0.25) == nil)
+        // a subtitle in the bottom bar (its outline is no picture edge): shown straight away, down to where it ends
+        let withSubtitle = CGRect(x: 0, y: 0.128, width: 1, height: 0.84)
+        #expect(t.add(f(CGRect(x: 0.3, y: 0.9, width: 0.4, height: 0.068), []), at: 0.5) == withSubtitle)
+        // the film turns full-frame: nothing cut any more
+        #expect(t.add(f(Letterbox.whole), at: 0.75) == Letterbox.whole)
+        // back to bars: cut again only once the full-frame part is well behind — and each time the picture has
+        // outgrown the crop, that takes twice as long (here twice: 160 frames instead of 40)
+        #expect(t.memory == LetterboxTracker.shortMemory * 4)
+        var again: [Int] = []
+        for i in 0..<200 { if t.add(f(wide), at: 1 + Double(i)) == wide { again.append(i) } }
+        #expect(again == [t.memory - 1])
+    }
+
+    @Test func placingThePicture() {
+        // a 16:9 frame with a 2.39:1 film in it: the window is 2.39:1, and the frame hangs out above and below
+        let a = Letterbox.aspect(source: 16.0 / 9, crop: wide)
+        #expect(abs(a - 2.389) < 0.01)
+        let f = Letterbox.frame(for: wide, source: 16.0 / 9, in: CGRect(x: 0, y: 0, width: 860, height: 360))
+        #expect(abs(f.width - 860) < 0.5 && abs(f.height - 483.9) < 0.5 && abs(f.minY + 61.9) < 0.5 && f.minX == 0)
+        // full screen (16:9): the film fits across, centred; nothing is drawn wider than the screen
+        let full = Letterbox.frame(for: wide, source: 16.0 / 9, in: CGRect(x: 0, y: 0, width: 1920, height: 1080))
+        #expect(abs(full.width - 1920) < 0.5 && abs(full.height - 1080) < 0.5 && abs(full.minY) < 0.5)
+        // bars down the sides, in a window shaped for what's left
+        let sides = Letterbox.frame(for: CGRect(x: 0.125, y: 0, width: 0.75, height: 1), source: 16.0 / 9, in: CGRect(x: 0, y: 0, width: 480, height: 360))
+        #expect(abs(sides.width - 640) < 0.5 && abs(sides.minX + 80) < 0.5 && abs(sides.height - 360) < 0.5)
+        // nothing cut: exactly the space given
+        #expect(Letterbox.frame(for: Letterbox.whole, source: 2, in: CGRect(x: 0, y: 0, width: 300, height: 300)) == CGRect(x: 0, y: 0, width: 300, height: 300))
+    }
+
+    @Test func aTrackRemembersItsCrop() throws {
+        var t = Track(kind: .local, source: "file:///a.mp4", autoTitle: "a")
+        #expect(t.cropRect == nil)
+        t.cropRect = wide
+        #expect(t.crop == [0, 0.128, 1, 0.744] && t.cropRect == wide)
+        let back = try JSONDecoder().decode(Track.self, from: JSONEncoder().encode(t))
+        #expect(back.cropRect == wide)
+        t.cropRect = Letterbox.whole
+        #expect(t.crop == nil)
+        // a playlist file can say anything: only a crop that makes sense is used
+        for bad in [[0.0, 0, 0.05, 1], [-0.5, 0, 1, 1], [0.5, 0.5, 0.9, 0.9], [0, 0, 1], [0, 0, .nan, 1]] {
+            t.crop = bad
+            #expect(t.cropRect == nil, "\(bad)")
+        }
+    }
+}

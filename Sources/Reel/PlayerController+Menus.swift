@@ -66,7 +66,7 @@ extension PlayerController {
         guard !isFullscreen else { return }
         let scale = window.backingScaleFactor
         // YouTube doesn't report its resolution; assume 1080p. Nothing/audio: a 1280-wide 16:9-ish frame.
-        let px = nativeSize ?? (ytBackendActive ? CGSize(width: 1920, height: 1080) : CGSize(width: 1280 * scale, height: 1280 * scale / aspect))
+        let px = nativeSize.map { CGSize(width: $0.width * crop.width, height: $0.height * crop.height) } ?? (ytBackendActive ? CGSize(width: 1920, height: 1080) : CGSize(width: 1280 * scale, height: 1280 * scale / aspect))
         let pw = panelOpen ? panelW : 0
         let v = clampVideo(px.width / scale, extraW: pw)          // also caps at the screen size
         let target = place(NSSize(width: v.width + pw, height: v.height), from: window.frame)
@@ -80,6 +80,7 @@ extension PlayerController {
         switch item.action {
         case #selector(menuLoop(_:)): item.state = currentTrack?.loop == true ? .on : .off; return current != nil
         case #selector(menuPin(_:)): item.state = Prefs.alwaysOnTop ? .on : .off
+        case #selector(menuCropBars(_:)): item.state = Prefs.cropBars ? .on : .off
         case #selector(menuPlaylist(_:)): item.title = panelOpen ? "Hide Playlist" : "Show Playlist"
         case #selector(menuMute(_:)): item.state = muted ? .on : .off
         case #selector(menuShuffle(_:)): item.state = extras.shuffle ? .on : .off

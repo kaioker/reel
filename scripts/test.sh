@@ -46,6 +46,7 @@ fresh() {     # writes the playlists again before each scenario (scenarios chang
   library "$W/album.json" Album "$(track Aurora "$D/Aurora.mp4" true)" "$(track 'Two languages' "$E/Two languages.mkv" true)"
   library "$W/decoder.json" Decoder "$(track 'Two languages' "$E/Two languages.mkv" true)" "$(track HEVC "$E/HEVC 1080p.mkv" true)" "$(track alpha "$E/alpha.webm" true)"
   library "$W/subs.json" Subs "$(track 'Two languages' "$E/Two languages.mkv")" "$(track Sidecar "$E/Sidecar.mp4")" "$(track Aurora "$D/Aurora.mp4")"
+  library "$W/bars.json" Bars "$(track Letterboxed "$E/Letterboxed.mp4" true)" "$(track Pillarboxed "$E/Pillarboxed.mkv" true)" "$(track 'Bars then full' "$E/Bars then full.mp4")" "$(track Aurora "$D/Aurora.mp4" true)"
   library "$W/demo.json" Demo "$(track Aurora "$D/Aurora.mp4")" "$(track 'Fractal dive' "$D/Fractal dive.mp4")" "$(track 'Deep sea' "$D/Deep sea.mp4")" "$(track 'Neon drift' "$D/Neon drift.mp4")"
   # playlist files Reel can't read: one damaged, one nobody may open
   [[ -d "$W/unreadable" ]] && chmod -R u+rw "$W/unreadable"
@@ -55,7 +56,9 @@ fresh() {     # writes the playlists again before each scenario (scenarios chang
   print -rn -- '{"format":"reel-playlist","version":2,"name":"Locked","tracks":[]}' > "$W/unreadable/Locked.reel"
   chmod 000 "$W/unreadable/Locked.reel"
   # a big folder (5,000 empty files with video names) and an empty playlists folder for it
-  if [[ ! -d "$W/large/files" ]]; then mkdir -p "$W/large/files"; (cd "$W/large/files" && for i in {1..5000}; do : > "clip $i.mp4"; done); fi
+  # (counted, not just looked for: macOS clears old files out of the temporary folder and leaves the folder)
+  local have=("$W"/large/files/*.mp4(N))
+  if (( ${#have} != 5000 )); then mkdir -p "$W/large/files"; (cd "$W/large/files" && for i in {1..5000}; do : > "clip $i.mp4"; done); fi
   rm -rf "${W:?}/large/lib"; mkdir -p "$W/large/lib"
   rm -rf "${W:?}/folder"; mkdir -p "$W/folder"
   for n in Alpha Beta; do
@@ -128,6 +131,12 @@ scenario access "$W/demo.json" "REEL_A11Y_TEST=1|REEL_PLAY=first" "controls with
 scenario hoverfix "$W/demo.json" "REEL_HOVERFIX_TEST=1" "at launch → lostToUpdate" \
   "sheet says Switch hotkeys while hovering back on\? · buttons \[\"Leave Off\", \"Open Settings\"\]" \
   "after Leave Off → setting off, menu unticked, hook stopped, toast 'Hotkeys while hovering: off'"
+scenario letterbox "$W/bars.json" "REEL_LETTERBOX_TEST=1" \
+  "1\. .*shows x 0\.000–1\.000 y 0\.12[78]–0\.87[2-4], window 2\.3[89]:1, .*remembered \[0\.0, 0\.12[78]+, 1\.0, 0\.74[0-9]+\], macOS's player" \
+  "2\. .*shows x 0\.125–0\.875 y 0\.000–1\.000, window 1\.33:1, .*Reel's decoder" \
+  "3\. .*y 0\.12[78]–0\.87[2-4], window 2\.3[89]:1" "4\. .*shows x 0\.000–1\.000 y 0\.000–1\.000, window 1\.78:1, .*remembered none" \
+  "5\. .*y 0\.000–1\.000, window 1\.78:1, .*remembered none" "6\. .*y 0\.12[78]–0\.87[2-4], window 2\.3[89]:1" \
+  "7\. .*y 0\.000–1\.000, window 1\.78:1, .*toast 'Black bars: shown'" "8\. .*y 0\.12[78]–0\.87[2-4], window 2\.3[89]:1, .*toast 'Black bars: cut'"
 scenario large "$W/large/lib" "REEL_LARGE_TEST=$W/large/files" "→ 10000 tracks" "→ 20000 tracks" "all within limits" "!TOO SLOW"
 scenario stress "$W/decoder.json" "REEL_STRESS_TEST=1" "stress: 120 actions"
 if (( ONLINE )); then   # real posts: one with a picture and a 30-second video (played), a short video, and X's short link to it

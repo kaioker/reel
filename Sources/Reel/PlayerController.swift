@@ -43,6 +43,13 @@ final class PlayerController: NSObject, NSWindowDelegate, BackendDelegate, Playl
     var restoreFrame: NSRect?
     var openedFrame: NSRect?
     var aspect: CGFloat = 16.0 / 9.0
+    /// The picture's own shape, black bars and all; `aspect` is the window's, with any bars cut (see Letterbox).
+    var sourceAspect: CGFloat = 16.0 / 9.0
+    /// The part of the picture that's shown; `Letterbox.whole` when nothing is cut.
+    var crop = Letterbox.whole
+    var letterbox = LetterboxTracker()
+    /// YouTube is drawing its own captions in the picture (they sit low, where bars would be cut).
+    var ytCaptionsShown = false
 
     lazy var avBackend: AVBackend = { let b = AVBackend(); b.delegate = self; return b }()
     private lazy var ytBackend: YouTubeBackend = { let b = YouTubeBackend(); b.delegate = self; return b }()
@@ -134,6 +141,8 @@ final class PlayerController: NSObject, NSWindowDelegate, BackendDelegate, Playl
         root.addSubview(videoArea)
         root.addSubview(panel)
         videoArea.wantsLayer = true
+        videoArea.layer?.masksToBounds = true       // the picture is drawn larger than this when bars are cut
+        if #available(macOS 14.0, *) { videoArea.clipsToBounds = true }
         videoArea.layer?.backgroundColor = NSColor.black.cgColor
         videoGlass.isHidden = true
         videoArea.addSubview(videoGlass)
@@ -284,7 +293,7 @@ final class PlayerController: NSObject, NSWindowDelegate, BackendDelegate, Playl
     }
 
     /// Changes what's playing, in its playlist or among the loose items (which aren't in the library).
-    private func mutateCurrentTrack(_ body: (inout Track) -> Void) {
+    func mutateCurrentTrack(_ body: (inout Track) -> Void) {
         guard let c = current else { return }
         if c.playlist == transientID {
             if let i = transient.tracks.firstIndex(where: { $0.id == c.track }) { body(&transient.tracks[i]); panel.refreshNowPlaying() }
@@ -348,6 +357,7 @@ final class PlayerController: NSObject, NSWindowDelegate, BackendDelegate, Playl
         }
         next.setVolume(outputGain)
         next.rate = extras.speed
+        next.watchPicture = Prefs.cropBars
     }
 
     func play(playlist pid: UUID, track tid: UUID, startPaused: Bool = false) {
@@ -376,12 +386,13 @@ final class PlayerController: NSObject, NSWindowDelegate, BackendDelegate, Playl
         audioOnly = false
         waveformPending = false
         setTransparent(false)
+        startLetterbox(for: track)
 
         switch track.kind {
         case .youtube:
             use(ytBackend)
             ytBackend.load(track)
-            setAspect(16.0 / 9.0)
+            setSourceAspect(16.0 / 9.0)
         case .bilibili:
             use(avBackend)
             avBackend.stop()
@@ -499,7 +510,11 @@ final class PlayerController: NSObject, NSWindowDelegate, BackendDelegate, Playl
         if let yt = backend as? YouTubeBackend { extras.youtubeCaptions(yt.captionTracks) }
     }
 
-    func ytCaptions(_ code: String?) { (backend as? YouTubeBackend)?.setCaptions(code) }
+    func ytCaptions(_ code: String?) {
+        (backend as? YouTubeBackend)?.setCaptions(code)
+        ytCaptionsShown = code != nil
+        if ytCaptionsShown { clearCrop() }
+    }
 
     func backendNeedsWebFallback() {
         guard let t = currentTrack, t.kind == .local || t.kind == .remote, fallbackStage == 0, let url = t.url else { return }
@@ -512,7 +527,8 @@ final class PlayerController: NSObject, NSWindowDelegate, BackendDelegate, Playl
     func backendAudioOnly() {
         guard let t = currentTrack else { return }
         audioOnly = true
-        setAspect(noPictureAspect)
+        clearCrop()
+        setSourceAspect(noPictureAspect)
         waveform.title = t.displayName
         waveform.samples = []
         waveform.progress = 0
@@ -538,12 +554,26 @@ final class PlayerController: NSObject, NSWindowDelegate, BackendDelegate, Playl
     func backendTransparent(_ transparent: Bool) {
         if debugLog { print("transparent=\(transparent) backend=\(type(of: backend!))"); fflush(stdout) }
         setTransparent(transparent)
+        if transparent { clearCrop() }      // nothing is cut from a see-through video
     }
 
     private func setAspect(_ a: CGFloat) {
         guard a.isFinite, a > 0.1, a < 10, abs(a - aspect) > 0.005 else { return }
         aspect = a
         fitFrameToAspect()
+    }
+
+    /// The picture's shape as the player reports it; the window takes that shape less any bars being cut.
+    func setSourceAspect(_ a: CGFloat) {
+        guard a.isFinite, a > 0.1, a < 10 else { return }
+        sourceAspect = a
+        applyCrop()
+    }
+
+    /// The crop changed (or the picture it applies to): reshape the window and place the picture again.
+    func applyCrop() {
+        setAspect(Letterbox.aspect(source: sourceAspect, crop: crop))
+        root.needsLayout = true
     }
 
     func neighbors() -> (list: [Track], index: Int)? {
@@ -773,7 +803,7 @@ final class PlayerController: NSObject, NSWindowDelegate, BackendDelegate, Playl
             refreshBackdrop()
         }
         nativeSize = size
-        setAspect(size.width / size.height)
+        setSourceAspect(size.width / size.height)
     }
 
 }

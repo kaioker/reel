@@ -63,7 +63,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if let u = TestEnv["REEL_PLAY"] {
             if u == "first" { player.nextTrack() } else { player.panel.add(text: u, at: nil, playFirst: true) }
         }
-        let testing = ["REEL_DEBUG", "REEL_PANEL_TEST", "REEL_GESTURE_TEST", "REEL_DOT_TEST", "REEL_RESIZE_TEST", "REEL_CLICK_TEST", "REEL_HELP_TEST", "REEL_RCLICK_TEST", "REEL_FOLLOW_TEST", "REEL_SKIP_TEST", "REEL_FLASH_TEST", "REEL_IO_TEST", "REEL_FIRSTCLICK_TEST", "REEL_FIT_TEST", "REEL_ABOUT_TEST", "REEL_DISMISS_TEST", "REEL_DROP_TEST", "REEL_VOLUME_TEST", "REEL_LOOSE_TEST", "REEL_PLAYLISTS_TEST", "REEL_REELFILE_TEST", "REEL_ASK_TEST", "REEL_EXTRAS_TEST", "REEL_SUBPREF_TEST", "REEL_HW_TEST", "REEL_MENUS_TEST", "REEL_LIVE_TEST", "REEL_LISTPARSE_TEST", "REEL_LEVEL_TEST", "REEL_LOOPAUDIO_TEST", "REEL_SAVEFAIL_TEST", "REEL_STRESS_TEST", "REEL_SEEKFAIL_TEST", "REEL_UNREADABLE_TEST", "REEL_WHITELIST_TEST", "REEL_LARGE_TEST", "REEL_A11Y_TEST", "REEL_HOVERFIX_TEST", "REEL_X_TEST", "REEL_DEMO"].contains { TestEnv[$0] != nil }
+        let testing = ["REEL_DEBUG", "REEL_PANEL_TEST", "REEL_GESTURE_TEST", "REEL_DOT_TEST", "REEL_RESIZE_TEST", "REEL_CLICK_TEST", "REEL_HELP_TEST", "REEL_RCLICK_TEST", "REEL_FOLLOW_TEST", "REEL_SKIP_TEST", "REEL_FLASH_TEST", "REEL_IO_TEST", "REEL_FIRSTCLICK_TEST", "REEL_FIT_TEST", "REEL_ABOUT_TEST", "REEL_DISMISS_TEST", "REEL_DROP_TEST", "REEL_VOLUME_TEST", "REEL_LOOSE_TEST", "REEL_PLAYLISTS_TEST", "REEL_REELFILE_TEST", "REEL_ASK_TEST", "REEL_EXTRAS_TEST", "REEL_SUBPREF_TEST", "REEL_HW_TEST", "REEL_MENUS_TEST", "REEL_LIVE_TEST", "REEL_LISTPARSE_TEST", "REEL_LEVEL_TEST", "REEL_LOOPAUDIO_TEST", "REEL_SAVEFAIL_TEST", "REEL_STRESS_TEST", "REEL_SEEKFAIL_TEST", "REEL_UNREADABLE_TEST", "REEL_WHITELIST_TEST", "REEL_LARGE_TEST", "REEL_A11Y_TEST", "REEL_HOVERFIX_TEST", "REEL_X_TEST", "REEL_LETTERBOX_TEST", "REEL_DEMO"].contains { TestEnv[$0] != nil }
         if !testing { NSApp.activate(ignoringOtherApps: true) }
         runTestHooks()   // REEL_…_TEST scenarios (TestHooks.swift)
     }
@@ -269,6 +269,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             item("Show Playlist", #selector(PlayerController.menuPlaylist(_:)), "p"),
             item("Always on Top", #selector(PlayerController.menuPin(_:)), "t"),
             item("Actual Size (or Fit Screen)", #selector(PlayerController.menuActualAspect(_:)), "0"),
+            item("Cut Black Bars", #selector(PlayerController.menuCropBars(_:)), "b", [.command, .shift]),
             .separator(),
             item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
         ])

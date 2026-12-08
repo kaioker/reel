@@ -23,7 +23,7 @@ extension PlayerController {
         panel.isHidden = !(panelOpen || fixedVideoW != nil)
 
         let b = videoArea.bounds
-        backend?.view.frame = b
+        backend?.view.frame = Letterbox.frame(for: crop, source: sourceAspect, in: b)
         videoGlass.frame = b
         interaction.frame = b
         titleOverlay.frame = NSRect(x: 0, y: b.height - 44, width: b.width, height: 44)

@@ -26,7 +26,11 @@ final class FFBackend: NSObject, PlayerBackend {
 
     /// What the decode thread needs from the player (everything else here belongs to the main thread).
     /// Written on the main thread, read on the decode thread, so it sits behind a lock.
-    fileprivate struct ForDecoder { var boost: Float = 1; var clockRunning = false }
+    fileprivate struct ForDecoder { var boost: Float = 1; var clockRunning = false; var watchPicture = true }
+    var watchPicture: Bool {
+        get { forDecoder.withLock { $0.watchPicture } }
+        set { forDecoder.withLock { $0.watchPicture = newValue } }
+    }
     fileprivate let forDecoder = OSAllocatedUnfairLock(initialState: ForDecoder())
     private func publishClockRunning() {
         let running = clockStarted && wantPlaying
@@ -762,6 +766,19 @@ private final class FFSession {
         guard let sb, deliver({ $0.enqueueVideo(sb) }) else { return }
         if firstVideoPTS < 0 { firstVideoPTS = t }
         lastVideoPTS = t
+        lookAtPicture(pb, at: t)
+    }
+
+    /// A few times a second for the first ten seconds, then once a second, a frame is checked for black bars
+    /// (here, on the decode thread; what was found goes to the main thread).
+    private var lastPictureAt = -Double.infinity, picturesTaken = 0
+    private func lookAtPicture(_ pb: CVPixelBuffer, at t: Double) {
+        guard !alpha, abs(t - lastPictureAt) >= (picturesTaken < 40 ? 0.25 : 1),
+              owner?.forDecoder.withLock({ $0.watchPicture }) == true else { return }
+        lastPictureAt = t
+        picturesTaken += 1
+        let box = Letterbox.frame(of: pb)
+        onMain { $0.delegate?.backendPicture(box, at: t) }
     }
 
     private func makePixelBuffer(_ w: Int, _ h: Int) -> CVPixelBuffer? {

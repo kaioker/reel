@@ -30,6 +30,7 @@ Most players want to be the main window. Reel is built to sit in a corner while 
 
 - **All video, no chrome.** The picture fills the whole window, title bar included. Controls appear only while the mouse moves.
 - **Shrinks small, stays put.** Resize it far smaller than most players. It keeps the video's shape, and parked in a screen corner it stays there when the next video is a different shape.
+- **No black bars.** When a video has black bars in its picture (a wide film stored in a 16:9 frame, a phone video with bars down the sides), Reel spots them as it plays, cuts them, and reshapes the window to what's left. It works for files, links and YouTube, and is remembered for each track. If something appears where the bars were (a subtitle, a scene in a taller shape) they come straight back. View → Cut Black Bars (⇧⌘B) turns it off.
 - **Always on top** by default (⌘T to turn off), so it never slides behind your other apps.
 - **Hotkeys while hovering.** Optionally, Reel's keys work with the mouse over it even while you're typing in another app. macOS takes that permission away whenever Reel is updated, so after an update Reel clears the old entry and asks once: switch Reel back on in Accessibility, and it works again straight away.
 - **Picks up where you left off.** Reopen Reel and it's on the same track at the same spot, paused.
@@ -117,6 +118,7 @@ double-clicking a file in Finder opens it in Reel.
 | ⇧⌘O | Open Location: type or paste a link to a video or stream |
 | ⌘F | Search the playlist |
 | ⌘P · ⌘T · ⌘0 | Playlist · always on top · actual size |
+| ⇧⌘B | Cut black bars in the picture, on / off |
 | Headset, AirPods, ⏯ ⏭ ⏮ keys | Play / pause, next and previous track; Reel shows in Control Center's Now Playing |
 
 The full list is in **Help → Reel Help** (⌘?).

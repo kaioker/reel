@@ -816,6 +816,40 @@ extension AppDelegate {
                 }
             }
         }
+        if TestEnv["REEL_LETTERBOX_TEST"] != nil {
+            // Black bars in the picture are found and cut, in macOS's player and in Reel's decoder; picture turning up
+            // where bars were un-cuts at once; a video with no bars is left alone; what was found is remembered.
+            // Playlist: Letterboxed.mp4, Pillarboxed.mkv, Bars then full.mp4, Aurora.mp4.
+            let pl = self.player!, p = Library.shared.playlists[0]
+            func t(_ n: String) -> UUID { p.tracks.first { $0.displayName == n }!.id }
+            func state(_ n: String) -> String {
+                let c = pl.crop, a = pl.debugVideoArea.bounds, v = pl.backend?.view.frame ?? .zero
+                let saved = Library.shared.playlist(p.id)!.tracks.first { $0.displayName == n }?.crop.map { "\($0)" } ?? "none"
+                return String(format: "shows x %.3f–%.3f y %.3f–%.3f, window %.2f:1, picture drawn %.0f×%.0f in %.0f×%.0f, remembered %@, %@",
+                              c.minX, c.maxX, c.minY, c.maxY, a.width / max(1, a.height), v.width, v.height, a.width, a.height, saved,
+                              pl.backend === pl.avBackend ? "macOS's player" : "Reel's decoder")
+            }
+            let steps: [(Double, () -> Void)] = [
+                (0.8, { pl.panelPlay(playlist: p.id, track: t("Letterboxed")) }),
+                (4.0, { print("1. wide film in a 16:9 frame: \(state("Letterboxed"))")
+                        pl.panelPlay(playlist: p.id, track: t("Pillarboxed")) }),
+                (4.0, { print("2. bars down the sides: \(state("Pillarboxed"))")
+                        pl.panelPlay(playlist: p.id, track: t("Bars then full")) }),
+                (4.0, { print("3. bars for five seconds: \(state("Bars then full"))") }),
+                (3.0, { print("4. …then the picture fills the frame: \(state("Bars then full"))")
+                        pl.panelPlay(playlist: p.id, track: t("Aurora")) }),
+                (4.0, { print("5. no bars: \(state("Aurora"))")
+                        pl.panelPlay(playlist: p.id, track: t("Letterboxed")) }),
+                (0.5, { print("6. played again, half a second in: \(state("Letterboxed"))")
+                        pl.menuCropBars(nil) }),
+                (1.0, { print("7. Cut Black Bars off: \(state("Letterboxed")) · toast '\(pl.toast.text)'")
+                        pl.menuCropBars(nil) }),
+                (1.0, { print("8. on again: \(state("Letterboxed")) · toast '\(pl.toast.text)'") }),
+            ]
+            var at = 0.0
+            for (delay, step) in steps { at += delay; DispatchQueue.main.asyncAfter(deadline: .now() + at) { step(); fflush(stdout) } }
+            DispatchQueue.main.asyncAfter(deadline: .now() + at + 0.3) { NSApp.terminate(nil) }
+        }
         if TestEnv["REEL_HOVERFIX_TEST"] != nil {
             // An update cost Reel the Accessibility permission: Reel offers to switch hover hotkeys back on, and
             // "Leave Off" turns the setting off. The test copy isn't an installed app, so nothing in Privacy &

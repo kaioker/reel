@@ -38,6 +38,7 @@ final class HelpWindow: NSObject {
             ("Screen edges", "Park it in a corner and it stays there when videos change shape"),
             ("⌘T", "Always on top (on by default)"),
             ("⌘0", "Actual size: the video's native resolution, or the screen size if that's smaller"),
+            ("⇧⌘B", "Cut black bars (on by default): bars that are part of a video's picture are trimmed, and the window takes the shape of what's left"),
             ("", "A new video keeps the same window area, so a tiny player stays tiny"),
         ]),
         ("Playlist", [
