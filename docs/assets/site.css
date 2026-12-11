@@ -72,6 +72,8 @@ p { margin: 0 0 1em; }
 .lede { font-size: 22px; color: var(--ink-soft); max-width: 34em; }
 .cta { display: flex; flex-wrap: wrap; gap: 14px; margin: 30px 0 14px; }
 .fine { font-size: 15px; color: var(--ink-soft); }
+.fine.also { margin-top: -9px; }
+.fine.also a { text-underline-offset: 3px; }
 .hero-shot { position: relative; }
 .hero-shot img { width: 118%; max-width: none; margin-left: -4%; filter: drop-shadow(0 30px 40px rgba(74, 31, 140, .28)); transform: rotate(-1.5deg); }
 .blob { position: absolute; border-radius: 50%; filter: blur(60px); opacity: .55; }
