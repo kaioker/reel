@@ -140,23 +140,31 @@ curl -fsSL https://raw.githubusercontent.com/kaioker/reel/main/install.sh | zsh
 **Requirements:** a Mac with Apple Silicon (M1 or later) running macOS 13 Ventura or later.
 Liquid Glass styling appears on macOS 26 Tahoe; earlier versions get a frosted look instead.
 
-### Linux and Windows (early, from source)
+### Linux and Windows (early)
 
 Reel's playlists, `.reel` files and link handling (YouTube, X, Bilibili, streams, M3U/PLS lists) live in one
 shared library, `ReelCore`, that the Mac app is built on. `reel-mpv` uses the same library on Linux and Windows,
 with [mpv](https://mpv.io) doing the playing in a small borderless window that stays on top. It's an early,
-command-line version: no playlist panel or gestures yet, and no ready-made download.
+command-line version: no playlist panel, gestures or automatic updates yet.
+
+Every release includes it, built from the same code as the Mac app:
+
+- **Linux:** [Intel/AMD](https://github.com/kaioker/reel/releases/latest/download/reel-mpv-linux-x86_64.tar.gz) ·
+  [ARM](https://github.com/kaioker/reel/releases/latest/download/reel-mpv-linux-aarch64.tar.gz). One file that runs
+  on any distribution.
+- **Windows:** [64-bit](https://github.com/kaioker/reel/releases/latest/download/reel-mpv-windows-x86_64.zip).
+  Unzip it and keep the files together.
+
+It needs mpv installed to play (and yt-dlp for YouTube):
 
 ```sh
-swift build -c release --product reel-mpv
-.build/release/reel-mpv "https://x.com/…/status/…" ~/Videos/clip.mkv   # play these
-.build/release/reel-mpv --playlist "Dance Night"                        # play one of your playlists
-.build/release/reel-mpv --list                                          # show your playlists
+reel-mpv "https://x.com/…/status/…" ~/Videos/clip.mkv   # play these
+reel-mpv --playlist "Dance Night"                        # play one of your playlists
+reel-mpv --list                                          # show your playlists
 ```
 
-It needs [Swift](https://www.swift.org/install/) to build, and mpv (with yt-dlp for YouTube) to play.
-On a Mac, `scripts/build-linux.sh` builds it for Intel/AMD and ARM Linux as single files that run on any
-distribution (see the script for the one-time setup).
+To build it yourself: `swift build -c release --product reel-mpv`. On a Mac, `scripts/build-linux.sh` builds
+the Linux versions (see the script for the one-time setup).
 
 ### Updates
 
