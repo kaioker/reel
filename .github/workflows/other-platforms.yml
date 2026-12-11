@@ -1,0 +1,97 @@
+# Builds Reel for Linux and Windows (reel-mpv: ReelCore with mpv doing the playing) from the same commit as each
+# Mac release, and attaches them to that release. release.sh publishes the release; this starts when it does.
+# "Run workflow" on the Actions tab builds them without a release (the files are kept as the run's artifacts).
+#
+# The Swift version matches the Mac's (Apple's Swift); when that moves, update SWIFT and the Linux SDK checksum
+# (both on https://www.swift.org/install/), here and in scripts/build-linux.sh.
+name: Linux and Windows builds
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  SWIFT: "6.4.2"
+  LINUX_SDK_CHECKSUM: 3786b179936d9cc9e266dd506bd1654176358d7b25288e243359f4d17cc4dc5a
+
+jobs:
+  linux:
+    name: Linux (x86_64 and ARM)
+    runs-on: ubuntu-latest
+    container: swift:6.4.2-noble
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ github.event.release.tag_name || github.sha }}
+      - name: Install the static Linux SDK
+        run: |
+          swift sdk install "https://download.swift.org/swift-${SWIFT}-release/static-sdk/swift-${SWIFT}-RELEASE/swift-${SWIFT}-RELEASE_static-linux-0.1.0.artifactbundle.tar.gz" --checksum "$LINUX_SDK_CHECKSUM"
+      - name: Build
+        run: |
+          mkdir -p out
+          for arch in x86_64 aarch64; do
+            swift build -c release --swift-sdk "$arch-swift-linux-musl" --product reel-mpv -Xswiftc -gnone -Xlinker -s
+            bin=$(swift build -c release --swift-sdk "$arch-swift-linux-musl" --product reel-mpv --show-bin-path)
+            mkdir -p "pkg-$arch" && cp "$bin/reel-mpv" "pkg-$arch/" && cp LICENSE "pkg-$arch/"
+            tar -czf "out/reel-mpv-linux-$arch.tar.gz" -C "pkg-$arch" .
+          done
+          ./pkg-x86_64/reel-mpv --help && ./pkg-x86_64/reel-mpv --list
+          ls -l out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: linux
+          path: out/*
+
+  windows:
+    name: Windows (x86_64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ github.event.release.tag_name || github.sha }}
+      - uses: compnerd/gha-setup-swift@9ff1ee4c44888c5817fc14d1b257ac8cabb4935f  # v0.5.1
+        with:
+          swift-version: swift-${{ env.SWIFT }}-release
+          swift-build: ${{ env.SWIFT }}-RELEASE
+      - name: Build
+        shell: pwsh
+        run: |
+          swift build -c release --product reel-mpv
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $bin = (swift build -c release --product reel-mpv --show-bin-path).Trim()
+          New-Item -ItemType Directory -Force pkg, out | Out-Null
+          Copy-Item "$bin\reel-mpv.exe", LICENSE pkg\
+          # Swift's runtime and Foundation are DLLs on Windows: ship the ones from the runtime folder alongside.
+          $runtime = Split-Path -Parent ((where.exe swiftCore.dll) | Select-Object -First 1)
+          Copy-Item "$runtime\*.dll" pkg\
+          Compress-Archive -Path pkg\* -DestinationPath out\reel-mpv-windows-x86_64.zip
+          .\pkg\reel-mpv.exe --help
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\pkg\reel-mpv.exe --list
+          Get-ChildItem out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: windows
+          path: out/*
+
+  attach:
+    name: Attach to the release
+    if: github.event_name == 'release'
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          path: out
+          merge-multiple: true
+      - name: Upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" out/* --clobber --repo "$GITHUB_REPOSITORY"
