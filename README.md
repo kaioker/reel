@@ -155,6 +155,8 @@ swift build -c release --product reel-mpv
 ```
 
 It needs [Swift](https://www.swift.org/install/) to build, and mpv (with yt-dlp for YouTube) to play.
+On a Mac, `scripts/build-linux.sh` builds it for Intel/AMD and ARM Linux as single files that run on any
+distribution (see the script for the one-time setup).
 
 ### Updates
 

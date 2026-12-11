@@ -7,3 +7,6 @@ Reel.app/
 .deps/
 .deps-build.log
 .deps-libs-build.log
+
+# Linux builds (scripts/build-linux.sh)
+dist/

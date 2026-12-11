@@ -310,7 +310,8 @@ package final class Library {
                 var ids = Set<UUID>()
                 let files = (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
                 for f in files where f.pathExtension.lowercased() == "reel" {
-                    guard var (p, pos) = PlaylistFile.readSaved(f) else { unreadableFiles.append(f.lastPathComponent); continue }
+                    guard let (read, pos) = PlaylistFile.readSaved(f) else { unreadableFiles.append(f.lastPathComponent); continue }
+                    var p = read
                     if !ids.insert(p.id).inserted { p.id = UUID() }          // a copied file: give it its own identity
                     loaded.append((p, pos, f.lastPathComponent))
                     owned.insert(f.lastPathComponent.lowercased())

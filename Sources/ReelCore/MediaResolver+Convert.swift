@@ -70,7 +70,7 @@ extension MediaResolver {
         let duration = Locked(initialState: 0.0)
         let noLength = CancelToken()
         let result: Subprocess.Result = await withCheckedContinuation { cont in
-            DispatchQueue.global(qos: .userInitiated).async {
+            DispatchQueue.global(qos: .userInitiated).async { [args] in
                 let r = Subprocess.run(ffmpeg, args, timeout: 2 * 3600, quietLimit: 90,
                     shouldStop: { cancel?.isCancelled == true || noLength.isCancelled },
                     stdout: { data in
