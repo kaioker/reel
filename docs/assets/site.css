@@ -168,6 +168,7 @@ kbd { font-family: "Roboto Condensed", system-ui, sans-serif; font-weight: 700; 
 .steps b { color: #fff; }
 .fine.light { color: rgba(255, 255, 255, .8); }
 .fine.light code { background: rgba(255, 255, 255, .16); color: #fff; }
+.fine.light a { color: #fff; text-decoration-color: rgba(255, 255, 255, .5); text-underline-offset: 3px; }
 
 /* Footer */
 .foot { padding: 60px 0 70px; }
