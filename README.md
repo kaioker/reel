@@ -145,7 +145,8 @@ Liquid Glass styling appears on macOS 26 Tahoe; earlier versions get a frosted l
 Reel's playlists, `.reel` files and link handling (YouTube, X, Bilibili, streams, M3U/PLS lists) live in one
 shared library, `ReelCore`, that the Mac app is built on. `reel-mpv` uses the same library on Linux and Windows,
 with [mpv](https://mpv.io) doing the playing in a small borderless window that stays on top. It's an early,
-command-line version: no playlist panel, gestures or automatic updates yet.
+command-line version: no playlist panel, gestures or automatic updates yet. [PLATFORMS.md](PLATFORMS.md) has
+what's shared, how each version is built, what's still missing and the plan.
 
 Every release includes it, built from the same code as the Mac app:
 
