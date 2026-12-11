@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import Reel
+@testable import ReelCore
 
 // Pure logic, no app running: lists and links, levels and loudness, versions and signed updates, the .reel format.
 // (Scenarios that drive the real app are in TestHooks.swift; scripts/test.sh runs both.)

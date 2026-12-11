@@ -1,19 +1,20 @@
 import Foundation
-import UniformTypeIdentifiers
-import os
+#if canImport(FoundationNetworking)
+import FoundationNetworking     // URLSession, outside Apple's systems
+#endif
 
 /// Bilibili videos.
 extension MediaResolver {
     // MARK: Bilibili
 
-    static let browserUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
+    package static let browserUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
 
-    static func isBilibili(_ url: URL) -> Bool {
+    package static func isBilibili(_ url: URL) -> Bool {
         guard let h = url.host?.lowercased() else { return false }
         return h == "b23.tv" || h.hasSuffix("bilibili.com")
     }
 
-    static func bilibiliTracks(_ url: URL) async -> [Track] {
+    package static func bilibiliTracks(_ url: URL) async -> [Track] {
         var url = url
         if url.host?.lowercased() == "b23.tv" {   // short link → follow the redirect
             var req = URLRequest(url: url); req.setValue(browserUA, forHTTPHeaderField: "User-Agent")
@@ -45,7 +46,7 @@ extension MediaResolver {
     }
 
     /// Fresh stream URL for a Bilibili track (they expire, so this runs at play time).
-    static func bilibiliStream(_ source: String) async -> URL? {
+    package static func bilibiliStream(_ source: String) async -> URL? {
         var parts = source.split(separator: "|").map(String.init)
         guard parts.count >= 2 else { return nil }
         let idParam = parts[0].hasPrefix("BV") ? "bvid=\(parts[0])" : "avid=\(parts[0].dropFirst(2))"

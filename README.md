@@ -140,6 +140,22 @@ curl -fsSL https://raw.githubusercontent.com/kaioker/reel/main/install.sh | zsh
 **Requirements:** a Mac with Apple Silicon (M1 or later) running macOS 13 Ventura or later.
 Liquid Glass styling appears on macOS 26 Tahoe; earlier versions get a frosted look instead.
 
+### Linux and Windows (early, from source)
+
+Reel's playlists, `.reel` files and link handling (YouTube, X, Bilibili, streams, M3U/PLS lists) live in one
+shared library, `ReelCore`, that the Mac app is built on. `reel-mpv` uses the same library on Linux and Windows,
+with [mpv](https://mpv.io) doing the playing in a small borderless window that stays on top. It's an early,
+command-line version: no playlist panel or gestures yet, and no ready-made download.
+
+```sh
+swift build -c release --product reel-mpv
+.build/release/reel-mpv "https://x.com/…/status/…" ~/Videos/clip.mkv   # play these
+.build/release/reel-mpv --playlist "Dance Night"                        # play one of your playlists
+.build/release/reel-mpv --list                                          # show your playlists
+```
+
+It needs [Swift](https://www.swift.org/install/) to build, and mpv (with yt-dlp for YouTube) to play.
+
 ### Updates
 
 Reel checks for a new version each time it starts and offers to install it. It updates in place and comes

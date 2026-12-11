@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking     // URLSession, outside Apple's systems
+#endif
 
 /// Videos and GIFs in posts on X (Twitter).
 ///
@@ -10,10 +13,10 @@ extension MediaResolver {
     // MARK: Links
 
     /// The sites a post link can be on: X, its old name, and the mirrors people paste so previews work in chats.
-    static let xHosts: Set<String> = ["x.com", "twitter.com", "fxtwitter.com", "vxtwitter.com", "fixupx.com", "fixvx.com"]
+    package static let xHosts: Set<String> = ["x.com", "twitter.com", "fxtwitter.com", "vxtwitter.com", "fixupx.com", "fixvx.com"]
 
     /// The post a link points at: its id, who posted it (when the link says) and, for …/video/2, which of its media.
-    static func parseX(_ url: URL) -> (id: String, handle: String?, media: Int?)? {
+    package static func parseX(_ url: URL) -> (id: String, handle: String?, media: Int?)? {
         guard let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme), var host = url.host?.lowercased() else { return nil }
         for prefix in ["www.", "mobile.", "m."] where host.hasPrefix(prefix) { host.removeFirst(prefix.count) }
         guard xHosts.contains(host),
@@ -24,12 +27,12 @@ extension MediaResolver {
     }
 
     /// X's short links (t.co/…), which posts use for everything they link to, their own video included.
-    static func isXShortLink(_ url: URL) -> Bool { url.host?.lowercased() == "t.co" && url.path.count > 1 }
+    package static func isXShortLink(_ url: URL) -> Bool { url.host?.lowercased() == "t.co" && url.path.count > 1 }
 
     /// Where a t.co link leads (it answers with a redirect; that's read, not followed).
-    static func xShortLinkTarget(_ url: URL) async -> URL? {
+    package static func xShortLinkTarget(_ url: URL) async -> URL? {
         final class NoRedirect: NSObject, URLSessionTaskDelegate {
-            func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+            package func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                             newRequest request: URLRequest) async -> URLRequest? { nil }
         }
         var req = URLRequest(url: url, timeoutInterval: 15)
@@ -44,24 +47,24 @@ extension MediaResolver {
 
     // MARK: Posts
 
-    struct XVideo: Equatable {
+    package struct XVideo: Equatable {
         /// Its place among the post's pictures and videos, from 1 (what …/video/2 in a link counts).
-        var position: Int
-        var url: URL
-        var duration: Double?
+        package var position: Int
+        package var url: URL
+        package var duration: Double?
         /// An animated GIF (X stores them as short silent videos; they loop).
-        var isGIF: Bool
+        package var isGIF: Bool
     }
 
-    struct XPost: Equatable {
-        var id: String
-        var author: String
-        var handle: String
-        var text: String
-        var videos: [XVideo]
+    package struct XPost: Equatable {
+        package var id: String
+        package var author: String
+        package var handle: String
+        package var text: String
+        package var videos: [XVideo]
 
         /// What a track from this post is called: what the post says, or who posted it.
-        func title(for video: XVideo) -> String {
+        package func title(for video: XVideo) -> String {
             var t = text.count > 90 ? text.prefix(88).trimmingCharacters(in: .whitespaces) + "…" : text
             if t.isEmpty { t = author.isEmpty ? "Post on X" : "\(author) on X" }
             guard videos.count > 1, let n = videos.firstIndex(of: video) else { return t }
@@ -70,7 +73,7 @@ extension MediaResolver {
     }
 
     /// Reads the embed service's answer. Nil when it isn't a post (deleted, protected, or not what was expected).
-    static func parseXPost(_ data: Data) -> XPost? {
+    package static func parseXPost(_ data: Data) -> XPost? {
         guard let top = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               top["__typename"] as? String == "Tweet", let id = top["id_str"] as? String else { return nil }
         // A post that only quotes one with a video: that video is what the link is for.
@@ -95,7 +98,7 @@ extension MediaResolver {
     }
 
     /// The largest MP4 (they're listed by bitrate); the HLS stream only if there's no MP4 at all.
-    static func bestXVariant(_ variants: [[String: Any]]) -> URL? {
+    package static func bestXVariant(_ variants: [[String: Any]]) -> URL? {
         func link(_ v: [String: Any]) -> URL? {
             guard let s = v["url"] as? String, let u = URL(string: s), u.scheme?.lowercased() == "https", u.host != nil else { return nil }
             return u
@@ -120,7 +123,7 @@ extension MediaResolver {
 
     /// The key the embed service expects with a post's id: the id as a number, scaled, written in base 36
     /// with zeros and the point taken out (what X's own embed script sends).
-    static func xToken(_ id: String) -> String {
+    package static func xToken(_ id: String) -> String {
         guard let n = Double(id) else { return "0" }
         return base36(n / 1e15 * .pi).filter { $0 != "0" && $0 != "." }
     }
@@ -128,7 +131,7 @@ extension MediaResolver {
     /// A number in base 36, written the way JavaScript's toString(36) writes it: the fewest digits after
     /// the point that still give the same number back. For numbers below 2^53 (a post id's key is under
     /// 60,000); JavaScript writes larger ones differently, and those give "0" here.
-    static func base36(_ value: Double) -> String {
+    package static func base36(_ value: Double) -> String {
         guard value.isFinite, value >= 0, value < 9007199254740992 else { return "0" }
         let chars = Array("0123456789abcdefghijklmnopqrstuvwxyz")
         var whole = value.rounded(.down), fraction = value - whole
@@ -159,7 +162,7 @@ extension MediaResolver {
         return String(front.reversed()) + (digits.isEmpty ? "" : "." + String(digits.map { chars[$0] }))
     }
 
-    static func xPost(_ id: String) async -> XPost? {
+    package static func xPost(_ id: String) async -> XPost? {
         var c = URLComponents(string: "https://cdn.syndication.twimg.com/tweet-result")!
         c.queryItems = [URLQueryItem(name: "id", value: id), URLQueryItem(name: "token", value: xToken(id)),
                         URLQueryItem(name: "lang", value: "en")]
@@ -171,29 +174,29 @@ extension MediaResolver {
 
     /// A track's source: "post id|media position|handle". Position 0 is "the post's first video" (the usual
     /// case, and all a plain link says); the handle only makes the link back to the post a proper one.
-    static func xSource(id: String, position: Int, handle: String?) -> String {
+    package static func xSource(id: String, position: Int, handle: String?) -> String {
         "\(id)|\(position)|\(handle ?? "")"
     }
 
-    static func xParts(_ source: String) -> (id: String, position: Int, handle: String?)? {
+    package static func xParts(_ source: String) -> (id: String, position: Int, handle: String?)? {
         let p = source.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
         guard p.count >= 2, !p[0].isEmpty, let position = Int(p[1]) else { return nil }
         return (p[0], position, p.count > 2 && !p[2].isEmpty ? p[2] : nil)
     }
 
     /// The link back to the post a track came from.
-    static func xLink(_ source: String) -> URL? {
+    package static func xLink(_ source: String) -> URL? {
         guard let p = xParts(source) else { return nil }
         return URL(string: "https://x.com/\(p.handle ?? "i/web")/status/\(p.id)" + (p.position > 0 ? "/video/\(p.position)" : ""))
     }
 
     /// The videos in a post, as tracks: one for a link to one of them (…/video/2), otherwise all of them.
-    static func xTracks(id: String, handle: String?, media: Int?) async -> [Track] {
+    package static func xTracks(id: String, handle: String?, media: Int?) async -> [Track] {
         guard let post = await xPost(id) else { return [] }
         return xTracks(from: post, handle: handle, media: media)
     }
 
-    static func xTracks(from post: XPost, handle: String?, media: Int?) -> [Track] {
+    package static func xTracks(from post: XPost, handle: String?, media: Int?) -> [Track] {
         var videos = post.videos
         if let media, let one = videos.first(where: { $0.position == media }) { videos = [one] }
         let name = post.handle.isEmpty ? handle : post.handle
@@ -207,7 +210,7 @@ extension MediaResolver {
     }
 
     /// The file to play for a track, asked for afresh (so a link X has moved since still plays).
-    static func xVideo(_ source: String) async -> URL? {
+    package static func xVideo(_ source: String) async -> URL? {
         guard let p = xParts(source), let post = await xPost(p.id) else { return nil }
         return (post.videos.first { $0.position == p.position } ?? post.videos.first)?.url
     }

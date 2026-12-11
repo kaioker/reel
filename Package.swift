@@ -20,11 +20,15 @@ let package = Package(
     platforms: [.macOS(.v13)],
     targets: [
         .systemLibrary(name: "CFFmpeg", path: "Sources/CFFmpeg"),
+        // What every version of Reel shares — playlists and the .reel format, links (YouTube, X, Bilibili, streams,
+        // lists), black bars, track levels, running other programs — written for Foundation alone, so it builds on
+        // Linux and Windows as well as macOS. The Mac app below is AppKit and AVFoundation on top of it.
+        .target(name: "ReelCore", path: "Sources/ReelCore", swiftSettings: testing),
         // Swaps the installed app for the update in one step (shipped in Reel.app/Contents/Helpers)
         .executableTarget(name: "reel-swap", path: "Sources/ReelSwap"),
         .executableTarget(
             name: "Reel",
-            dependencies: ["CFFmpeg"],
+            dependencies: ["CFFmpeg", "ReelCore"],
             path: "Sources/Reel",
             swiftSettings: [.unsafeFlags(["-Xcc", "-I" + ffmpeg + "/include"])] + testing,
             linkerSettings: [.unsafeFlags([
@@ -33,10 +37,12 @@ let package = Package(
                 "-Xlinker", "-rpath", "-Xlinker", ffmpeg + "/lib",
             ])]
         ),
+        // Reel for Linux and Windows, first version: ReelCore with mpv doing the playing (see Sources/ReelMPV).
+        .executableTarget(name: "reel-mpv", dependencies: ["ReelCore"], path: "Sources/ReelMPV"),
         // Unit tests for the pure logic (scripts/test.sh also runs the app's built-in scenarios)
         .testTarget(
             name: "ReelTests",
-            dependencies: ["Reel"],
+            dependencies: ["Reel", "ReelCore"],
             path: "Tests/ReelTests",
             swiftSettings: [.unsafeFlags(["-Xcc", "-I" + ffmpeg + "/include"] + testingPluginFlags)],
             linkerSettings: [.unsafeFlags(["-L" + ffmpeg + "/lib", "-Xlinker", "-rpath", "-Xlinker", ffmpeg + "/lib"])]

@@ -1,13 +1,14 @@
 import Foundation
-import UniformTypeIdentifiers
-import os
+#if canImport(FoundationNetworking)
+import FoundationNetworking     // URLSession, outside Apple's systems
+#endif
 
 /// Transparent WebM, and converting what macOS can't play (the bundled ffmpeg).
 extension MediaResolver {
     // MARK: Transparent WebM
 
     /// Reel's own copy (inside the app, so nothing needs installing) first, then Homebrew's.
-    static func findFFmpeg() -> String? {
+    package static func findFFmpeg() -> String? {
         let bundled = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/ffmpeg").path
         let override = TestEnv["REEL_FFMPEG"]   // tests
         return [override, bundled, "/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"].compactMap { $0 }
@@ -15,7 +16,7 @@ extension MediaResolver {
     }
 
     /// WebM files with an alpha channel carry Matroska "AlphaMode = 1" (EBML 53 C0 81 01) in the header.
-    static func webmHasAlpha(_ url: URL) async -> Bool {
+    package static func webmHasAlpha(_ url: URL) async -> Bool {
         var head = Data()
         if url.isFileURL {
             guard let fh = try? FileHandle(forReadingFrom: url) else { return false }
@@ -31,7 +32,7 @@ extension MediaResolver {
     }
 
     /// Converts a transparent WebM to HEVC-with-alpha (which macOS plays with real transparency). Cached.
-    static func alphaMovie(for url: URL, cancel: CancelToken? = nil, progress: (@Sendable (Double) -> Void)? = nil) async -> URL? {
+    package static func alphaMovie(for url: URL, cancel: CancelToken? = nil, progress: (@Sendable (Double) -> Void)? = nil) async -> URL? {
         await convertedMovie(for: url, keepAlpha: true, cancel: cancel, progress: progress)
     }
 
@@ -40,7 +41,7 @@ extension MediaResolver {
     /// Converts what macOS can't play into a movie it can (HEVC, cached). `cancel`: stops ffmpeg when you've moved
     /// on. It's also stopped if it goes 90 s without progress (stuck), after two hours whatever happens, and at once
     /// for something with no length (a live stream, which would never finish).
-    static func convertedMovie(for url: URL, keepAlpha: Bool, cancel: CancelToken? = nil,
+    package static func convertedMovie(for url: URL, keepAlpha: Bool, cancel: CancelToken? = nil,
                                progress: (@Sendable (Double) -> Void)? = nil) async -> URL? {
         guard let ffmpeg = findFFmpeg() else { return nil }
         let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
@@ -66,7 +67,7 @@ extension MediaResolver {
             ? ["-c:v", "hevc_videotoolbox", "-alpha_quality", "0.9", "-tag:v", "hvc1", "-q:v", "70"]
             : ["-c:v", "hevc_videotoolbox", "-tag:v", "hvc1", "-q:v", "65"]
         args += video + ["-realtime", "1", "-prio_speed", "1", "-c:a", "aac", tmp.path]
-        let duration = OSAllocatedUnfairLock(initialState: 0.0)
+        let duration = Locked(initialState: 0.0)
         let noLength = CancelToken()
         let result: Subprocess.Result = await withCheckedContinuation { cont in
             DispatchQueue.global(qos: .userInitiated).async {

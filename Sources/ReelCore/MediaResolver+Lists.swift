@@ -1,19 +1,17 @@
 import Foundation
-import UniformTypeIdentifiers
-import os
 
 /// Streams (rtsp://, udp:// …) and lists of them (.m3u / .m3u8 / .pls), and FFmpeg's protocol whitelist.
 extension MediaResolver {
     // MARK: Streams and stream lists
 
     /// Network protocols played by Reel's own decoder (http/https streams go to macOS's player first).
-    static let streamSchemes: Set<String> = ["rtsp", "rtsps", "rtmp", "rtmps", "rtmpt", "rtmpts", "udp", "rtp"]
-    static func isStreamScheme(_ url: URL) -> Bool { streamSchemes.contains(url.scheme?.lowercased() ?? "") }
+    package static let streamSchemes: Set<String> = ["rtsp", "rtsps", "rtmp", "rtmps", "rtmpt", "rtmpts", "udp", "rtp"]
+    package static func isStreamScheme(_ url: URL) -> Bool { streamSchemes.contains(url.scheme?.lowercased() ?? "") }
 
     /// The protocols FFmpeg may use for this source (its "protocol_whitelist"), so nothing a remote playlist
     /// says can make it reach somewhere else — above all, a network source never gets `file` (an HLS or DASH
     /// playlist naming file:///… segments would otherwise read files on this Mac).
-    static func ffmpegProtocols(for source: String) -> String {
+    package static func ffmpegProtocols(for source: String) -> String {
         let scheme = source.hasPrefix("/") ? "file" : String(source.prefix { $0 != ":" }).lowercased()
         switch scheme {
         case "file": return "file,crypto,data"
@@ -28,7 +26,7 @@ extension MediaResolver {
 
     /// A name for a link: the file name without its extension — or, for the stock names streams use
     /// (index.m3u8, playlist.m3u8, manifest.mpd …), the folder it's in, else the host.
-    static func title(for url: URL) -> String {
+    package static func title(for url: URL) -> String {
         let generic: Set<String> = ["", "/", "index", "playlist", "master", "manifest", "chunklist", "stream", "live",
                                     "video", "mono", "prog_index", "hls", "dash", "media", "main"]
         let parts = url.deletingPathExtension().pathComponents.map { $0.removingPercentEncoding ?? $0 }
@@ -39,36 +37,36 @@ extension MediaResolver {
     }
 
     /// rtsp:// rtmp:// udp:// … — a camera, a broadcast or a multicast channel: live by nature.
-    static func streamTrack(_ url: URL, name: String? = nil) -> Track {
+    package static func streamTrack(_ url: URL, name: String? = nil) -> Track {
         var t = Track(kind: .remote, source: url.absoluteString, autoTitle: name ?? title(for: url))
         t.live = true
         return t
     }
 
-    static func isPlaylistList(_ url: URL) -> Bool {
+    package static func isPlaylistList(_ url: URL) -> Bool {
         if ["m3u", "m3u8", "pls"].contains(url.pathExtension.lowercased()) { return true }
         // IPTV providers' list links: …/get.php?username=…&type=m3u_plus
         let q = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         return q.contains { $0.name.lowercased() == "type" && ($0.value ?? "").lowercased().hasPrefix("m3u") }
     }
 
-    static func readText(_ url: URL) -> String? {
+    package static func readText(_ url: URL) -> String? {
         guard let data = try? Data(contentsOf: url) else { return nil }
         return decodeText(data)
     }
     /// .m3u8 is UTF-8; plain .m3u is often Latin-1 (Winamp era).
-    static func decodeText(_ data: Data) -> String? {
+    package static func decodeText(_ data: Data) -> String? {
         String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1)
     }
 
     /// An HLS playlist (it describes one stream's segments or variants, not a list of things to play).
-    static func isHLS(_ text: String) -> Bool {
+    package static func isHLS(_ text: String) -> Bool {
         ["#EXT-X-TARGETDURATION", "#EXT-X-STREAM-INF", "#EXT-X-MEDIA-SEQUENCE", "#EXT-X-PLAYLIST-TYPE", "#EXT-X-MAP", "#EXT-X-KEY"]
             .contains { text.contains($0) }
     }
 
     /// The tracks in an M3U / M3U8 / PLS list. An HLS playlist is one stream: the list itself, as one track.
-    static func tracks(forList text: String, base: URL, hlsTitle: String) -> [Track] {
+    package static func tracks(forList text: String, base: URL, hlsTitle: String) -> [Track] {
         if isHLS(text) { return [Track(kind: base.isFileURL ? .local : .remote, source: base.absoluteString, autoTitle: hlsTitle)] }
         let entries = text.range(of: "[playlist]", options: [.caseInsensitive, .anchored]) != nil
             || text.lowercased().contains("\nfile1=") ? parsePLS(text) : parseM3U(text)
@@ -88,10 +86,10 @@ extension MediaResolver {
         }
     }
 
-    struct ListEntry { var location: String; var title: String?; var duration: Double? }
+    package struct ListEntry { package var location: String; package var title: String?; package var duration: Double? }
 
     /// Extended M3U: `#EXTINF:<seconds> [attributes],<title>` then the location. Plain M3U: just locations.
-    static func parseM3U(_ text: String) -> [ListEntry] {
+    package static func parseM3U(_ text: String) -> [ListEntry] {
         var out: [ListEntry] = []
         var title: String?, duration: Double?
         for raw in text.components(separatedBy: .newlines) {
@@ -119,7 +117,7 @@ extension MediaResolver {
     }
 
     /// PLS (internet radio): `FileN=`, `TitleN=`, `LengthN=`.
-    static func parsePLS(_ text: String) -> [ListEntry] {
+    package static func parsePLS(_ text: String) -> [ListEntry] {
         var files: [Int: String] = [:], titles: [Int: String] = [:], lengths: [Int: Double] = [:]
         for raw in text.components(separatedBy: .newlines) {
             let line = raw.trimmingCharacters(in: .whitespaces)

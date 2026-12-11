@@ -1,13 +1,14 @@
 import Foundation
-import UniformTypeIdentifiers
-import os
+#if canImport(FoundationNetworking)
+import FoundationNetworking     // URLSession, outside Apple's systems
+#endif
 
 /// YouTube links, titles and playlists.
 extension MediaResolver {
     // MARK: YouTube
 
     /// YouTube links in some text that point at a playlist (watch?v=…&list=… or playlist?list=…).
-    static func youtubePlaylistLinks(in text: String) -> [(link: String, video: String?, list: String)] {
+    package static func youtubePlaylistLinks(in text: String) -> [(link: String, video: String?, list: String)] {
         text.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).compactMap { tok in
             let str = String(tok)
             guard let u = normalizedURL(str), let yt = parseYouTube(u), let list = yt.list else { return nil }
@@ -16,7 +17,7 @@ extension MediaResolver {
     }
 
     /// The playlist's title, for naming a new Reel playlist after it.
-    static func youtubePlaylistTitle(_ list: String) async -> String? {
+    package static func youtubePlaylistTitle(_ list: String) async -> String? {
         guard let data = await get(URL(string: "https://www.youtube.com/playlist?list=\(list)&hl=en")!),
               let html = String(data: data, encoding: .utf8) else { return nil }
         if let m = html.firstMatch(of: #/<meta property="og:title" content="([^"]+)"/#) {
@@ -29,9 +30,9 @@ extension MediaResolver {
         return list.hasPrefix("RD") ? "YouTube Mix" : nil
     }
 
-    struct YouTubeRef { var video: String?; var list: String? }
+    package struct YouTubeRef { package var video: String?; package var list: String? }
 
-    static func parseYouTube(_ url: URL) -> YouTubeRef? {
+    package static func parseYouTube(_ url: URL) -> YouTubeRef? {
         guard let host = url.host?.lowercased() else { return nil }
         let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
         func q(_ name: String) -> String? { comps?.queryItems?.first { $0.name == name }?.value }
@@ -51,9 +52,17 @@ extension MediaResolver {
     private static let ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
 
     /// Downloads a list (M3U / PLS), giving up past `limit` bytes so a link to something huge isn't pulled in.
-    static func get(_ url: URL, limit: Int) async -> Data? {
+    package static func get(_ url: URL, limit: Int) async -> Data? {
         var req = URLRequest(url: url, timeoutInterval: 20)
         req.setValue(browserUA, forHTTPHeaderField: "User-Agent")
+        #if canImport(FoundationNetworking)
+        // Outside Apple's systems URLSession can't hand the bytes over as they arrive, so the size can only be
+        // checked against what the server says up front, and again at the end.
+        guard let (data, response) = try? await URLSession.shared.data(for: req),
+              (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true,
+              response.expectedContentLength <= Int64(limit), data.count <= limit else { return nil }
+        return data
+        #else
         guard let (bytes, response) = try? await URLSession.shared.bytes(for: req),
               (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true,
               response.expectedContentLength <= Int64(limit) else { return nil }
@@ -65,9 +74,10 @@ extension MediaResolver {
             }
         } catch { return nil }
         return data
+        #endif
     }
 
-    static func get(_ url: URL) async -> Data? {
+    package static func get(_ url: URL) async -> Data? {
         var req = URLRequest(url: url)
         req.setValue(ua, forHTTPHeaderField: "User-Agent")
         req.setValue("en-US,en;q=0.9", forHTTPHeaderField: "Accept-Language")
@@ -75,7 +85,7 @@ extension MediaResolver {
         return try? await URLSession.shared.data(for: req).0
     }
 
-    static func youtubeTitle(_ id: String) async -> String? {
+    package static func youtubeTitle(_ id: String) async -> String? {
         let target = "https://www.youtube.com/watch?v=\(id)"
         var c = URLComponents(string: "https://www.youtube.com/oembed")!
         c.queryItems = [URLQueryItem(name: "url", value: target), URLQueryItem(name: "format", value: "json")]
@@ -85,7 +95,7 @@ extension MediaResolver {
     }
 
     /// Expand a playlist. Uses yt-dlp if you have it, otherwise reads YouTube's page data directly.
-    static func youtubePlaylist(list: String, videoID: String?) async -> [Track] {
+    package static func youtubePlaylist(list: String, videoID: String?) async -> [Track] {
         if let ytdlp = findYtDlp() {
             let items = await ytdlpPlaylist(ytdlp, list: list)
             if !items.isEmpty { return items }
@@ -98,7 +108,7 @@ extension MediaResolver {
         return items
     }
 
-    static func findYtDlp() -> String? {
+    package static func findYtDlp() -> String? {
         ["/opt/homebrew/bin/yt-dlp", "/usr/local/bin/yt-dlp", NSHomeDirectory() + "/.local/bin/yt-dlp"]
             .first { FileManager.default.isExecutableFile(atPath: $0) }
     }

@@ -1,33 +1,33 @@
 import Foundation
-import os
 
 /// A "stop now" flag shared between the main thread (which sets it) and work running elsewhere (which checks it).
-final class CancelToken: @unchecked Sendable {
-    private let flag = OSAllocatedUnfairLock(initialState: false)
-    func cancel() { flag.withLock { $0 = true } }
-    var isCancelled: Bool { flag.withLock { $0 } }
+package final class CancelToken: @unchecked Sendable {
+    package init() {}
+    private let flag = Locked(initialState: false)
+    package func cancel() { flag.withLock { $0 = true } }
+    package var isCancelled: Bool { flag.withLock { $0 } }
 }
 
 /// Running another program (ffmpeg, yt-dlp, gh, ditto, codesign) with limits: it's stopped when it runs past its
 /// deadline, goes quiet for too long, or is no longer wanted — SIGTERM first, SIGKILL if it ignores that.
 /// Blocks, so call it off the main thread.
-enum Subprocess {
+package enum Subprocess {
     /// Everything started here and still running, so quitting Reel can stop it (a child process doesn't end with
     /// its parent; a conversion would carry on in the background).
-    private static let running = OSAllocatedUnfairLock(initialState: [Int32: Process]())
+    private static let running = Locked(initialState: [Int32: Process]())
 
     /// When Reel quits: stop them all.
-    static func terminateAll() {
+    package static func terminateAll() {
         for p in running.withLock({ Array($0.values) }) where p.isRunning { p.terminate() }
     }
 
-    enum Ending: Equatable { case finished, timedOut, wentQuiet, cancelled, couldntStart }
-    struct Result {
-        var status: Int32
+    package enum Ending: Equatable { case finished, timedOut, wentQuiet, cancelled, couldntStart }
+    package struct Result {
+        package var status: Int32
         /// Standard output, when no `stdout` handler was given.
-        var output: Data
-        var ending: Ending
-        var ok: Bool { ending == .finished && status == 0 }
+        package var output: Data
+        package var ending: Ending
+        package var ok: Bool { ending == .finished && status == 0 }
     }
 
     /// - timeout: the most it may take.
@@ -35,7 +35,7 @@ enum Subprocess {
     /// - shouldStop: checked every few tenths of a second (e.g. "has the user moved on?").
     /// - stdout / stderr: handlers for output as it arrives (called on a background thread).
     @discardableResult
-    static func run(_ executable: String, _ arguments: [String], timeout: TimeInterval, quietLimit: TimeInterval? = nil,
+    package static func run(_ executable: String, _ arguments: [String], timeout: TimeInterval, quietLimit: TimeInterval? = nil,
                     shouldStop: (@Sendable () -> Bool)? = nil,
                     stdout onOut: (@Sendable (Data) -> Void)? = nil, stderr onErr: (@Sendable (Data) -> Void)? = nil) -> Result {
         let p = Process()
@@ -45,7 +45,7 @@ enum Subprocess {
         p.standardOutput = out
         p.standardError = err
         p.standardInput = FileHandle.nullDevice
-        let state = OSAllocatedUnfairLock(initialState: (collected: Data(), lastActivity: Date()))
+        let state = Locked(initialState: (collected: Data(), lastActivity: Date()))
         out.fileHandleForReading.readabilityHandler = { h in
             let d = h.availableData
             guard !d.isEmpty else { return }
@@ -75,17 +75,21 @@ enum Subprocess {
             else if let q = quietLimit, Date().timeIntervalSince(state.withLock { $0.lastActivity }) > q { ending = .wentQuiet }
             else { continue }
             p.terminate()                                                    // SIGTERM: a chance to tidy up
+            #if os(Windows)
+            exited.wait()                                                    // (on Windows that's already final)
+            #else
             if exited.wait(timeout: .now() + 3) == .timedOut {
                 kill(p.processIdentifier, SIGKILL)                           // …and if it ignores that
                 exited.wait()
             }
+            #endif
             break
         }
         // Output still on its way arrives through the handlers; wait until it stops (a moment, a second at most)
         // rather than reading to the end, which would wait for anything the program left running that still
         // holds the pipe open.
         let drainUntil = Date().addingTimeInterval(1)
-        while Date() < drainUntil, Date().timeIntervalSince(state.withLock { $0.lastActivity }) < 0.1 { usleep(20_000) }
+        while Date() < drainUntil, Date().timeIntervalSince(state.withLock { $0.lastActivity }) < 0.1 { Thread.sleep(forTimeInterval: 0.02) }
         out.fileHandleForReading.readabilityHandler = nil
         err.fileHandleForReading.readabilityHandler = nil
         return Result(status: p.terminationStatus, output: state.withLock { $0.collected }, ending: ending)

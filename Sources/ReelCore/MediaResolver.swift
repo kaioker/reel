@@ -1,13 +1,17 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking     // URLSession, outside Apple's systems
+#endif
+#if canImport(UniformTypeIdentifiers)
 import UniformTypeIdentifiers
-import os
+#endif
 
 /// Turns pasted text, URLs and dropped files into Tracks.
-enum MediaResolver {
+package enum MediaResolver {
 
     // MARK: Entry points
 
-    static func tracks(forFiles urls: [URL]) -> [Track] {
+    package static func tracks(forFiles urls: [URL]) -> [Track] {
         var out: [Track] = []
         for url in urls {
             var isDir: ObjCBool = false
@@ -28,7 +32,7 @@ enum MediaResolver {
     }
 
     /// Parses any text (one or more URLs, separated by whitespace/newlines) into tracks.
-    static func tracks(forText text: String) async -> [Track] {
+    package static func tracks(forText text: String) async -> [Track] {
         var out: [Track] = []
         for rawLine in text.components(separatedBy: .newlines) {
             let line = rawLine.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
@@ -53,7 +57,7 @@ enum MediaResolver {
 
     /// How many things `tracks(forText:)` would look up — no network, so it's quick enough to
     /// run while something is being dragged. 0 means nothing in the text is addable.
-    static func linkCount(in text: String) -> Int {
+    package static func linkCount(in text: String) -> Int {
         var n = 0
         for rawLine in text.components(separatedBy: .newlines) {
             let line = rawLine.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
@@ -68,7 +72,7 @@ enum MediaResolver {
         return n
     }
 
-    static func tracks(forURL url: URL) async -> [Track] {
+    package static func tracks(forURL url: URL) async -> [Track] {
         if url.isFileURL { return tracks(forFiles: [url]) }
         if isBilibili(url) { return await bilibiliTracks(url) }
         if let x = parseX(url) { return await xTracks(id: x.id, handle: x.handle, media: x.media) }
@@ -100,10 +104,14 @@ enum MediaResolver {
 
     // MARK: Helpers
 
-    static func isMedia(_ url: URL) -> Bool {
+    package static func isMedia(_ url: URL) -> Bool {
         if ["webm", "mkv"].contains(url.pathExtension.lowercased()) { return true }
+        #if canImport(UniformTypeIdentifiers)
         guard let t = UTType(filenameExtension: url.pathExtension.lowercased()) else { return false }
         return t.conforms(to: .audiovisualContent)
+        #else
+        return mediaExtensions.contains(url.pathExtension.lowercased())
+        #endif
     }
 
     private static func localTrack(_ url: URL) -> Track {
@@ -112,7 +120,7 @@ enum MediaResolver {
 
     /// Accepts http(s) URLs, plus bare links for the sites we know (youtube.com/…, b23.tv/…, x.com/…, www.…)
     /// so ordinary words in copied text never turn into bogus entries.
-    static func normalizedURL(_ s: String) -> URL? {
+    package static func normalizedURL(_ s: String) -> URL? {
         var str = s.trimmingCharacters(in: CharacterSet(charactersIn: "<>\"'()[],;"))
         if !str.contains("://") {
             let lower = str.lowercased()
@@ -130,7 +138,7 @@ enum MediaResolver {
     }
 
     /// Rebuilds a track from an exported source link (no network needed).
-    static func track(fromSource src: String, name: String) -> Track? {
+    package static func track(fromSource src: String, name: String) -> Track? {
         if src.hasPrefix("/") || src.hasPrefix("~") {
             let u = URL(fileURLWithPath: (src as NSString).expandingTildeInPath)
             return Track(kind: .local, source: u.absoluteString, autoTitle: name)
@@ -150,4 +158,9 @@ enum MediaResolver {
         return Track(kind: .remote, source: u.absoluteString, autoTitle: name)
     }
 
+    #if !canImport(UniformTypeIdentifiers)
+    /// Where the system can't say what a file is (Linux, Windows): video and audio by name.
+    package static let mediaExtensions: Set<String> = ["mp4", "m4v", "mov", "mkv", "webm", "avi", "wmv", "flv", "mpg", "mpeg", "ts", "m2ts", "mts",
+        "3gp", "ogv", "mp3", "m4a", "aac", "flac", "wav", "aiff", "aif", "ogg", "oga", "opus", "wma", "alac", "caf"]
+    #endif
 }

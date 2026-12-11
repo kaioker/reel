@@ -8,7 +8,6 @@ let minHeightWithPanel: CGFloat = 250
 let minVideoW: CGFloat = 96
 /// Shape used when there's no picture: nothing loaded, or audio only.
 let noPictureAspect: CGFloat = 16.0 / 9.0
-let debugLog = ProcessInfo.processInfo.environment["REEL_DEBUG"] != nil
 
 final class PlayerController: NSObject, NSWindowDelegate, BackendDelegate, PlaylistPanelDelegate, NSMenuItemValidation {
     let window: NSWindow

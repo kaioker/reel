@@ -1,7 +1,9 @@
 import Foundation
-import UniformTypeIdentifiers
+#if canImport(CoreGraphics)
+import CoreGraphics     // (CGRect's conveniences; on Linux and Windows, Foundation has them)
+#endif
 
-enum TrackKind: String, Codable {
+package enum TrackKind: String, Codable {
     case local      // file on disk
     case remote     // direct media URL (mp4, m3u8, mp3 ...) or a stream (rtsp://, rtmp://, udp:// ...)
     case youtube    // YouTube video id
@@ -9,37 +11,37 @@ enum TrackKind: String, Codable {
     case twitter    // a post on X (Twitter): "post id|media position|handle" (see MediaResolver+X)
 }
 
-struct Track: Codable, Identifiable, Equatable {
-    var id = UUID()
-    var kind: TrackKind
+package struct Track: Codable, Identifiable, Equatable {
+    package var id = UUID()
+    package var kind: TrackKind
     /// file URL string, remote URL string, or YouTube video id
-    var source: String
+    package var source: String
     /// Name you assign (triple-click to rename). Wins over autoTitle.
-    var customName: String?
+    package var customName: String?
     /// Title we discovered (filename, YouTube title, metadata)
-    var autoTitle: String
-    var loop: Bool = false     // playlists play through; loop a track with L
+    package var autoTitle: String
+    package var loop: Bool = false     // playlists play through; loop a track with L
     /// Struck through: next/previous and auto-advance pass over it, but you can still click it to play.
     /// Optional so libraries saved before this existed still load.
-    var skip: Bool? = nil
-    var isSkipped: Bool { skip == true }
+    package var skip: Bool? = nil
+    package var isSkipped: Bool { skip == true }
     /// Local files that aren't on this Mac (e.g. from someone else's playlist) are unavailable.
-    var isAvailable: Bool {
+    package var isAvailable: Bool {
         guard kind == .local, let u = url else { return true }
         return FileManager.default.fileExists(atPath: u.path)
     }
     /// Next / previous / auto-advance only land on these.
-    var isPlayableInSequence: Bool { !isSkipped && isAvailable }
-    var duration: Double?
+    package var isPlayableInSequence: Bool { !isSkipped && isAvailable }
+    package var duration: Double?
     /// A live stream (no end, can't seek): found out while it plays, and remembered for the playlist.
-    var live: Bool? = nil
+    package var live: Bool? = nil
     /// This track's own volume, in dB relative to Reel's volume (levels a loud or quiet track against the rest).
-    var levelDB: Double? = nil
-    var level: Double { levelDB ?? 0 }
+    package var levelDB: Double? = nil
+    package var level: Double { levelDB ?? 0 }
     /// The part of the picture that isn't black bars, found while it played: [x, y, width, height] as fractions
     /// of the frame, from the top-left. Nil when there are none (or it hasn't played yet). See Letterbox.
-    var crop: [Double]? = nil
-    var cropRect: CGRect? {
+    package var crop: [Double]? = nil
+    package var cropRect: CGRect? {
         get {
             guard let c = crop, c.count == 4 else { return nil }
             return Letterbox.valid(CGRect(x: c[0], y: c[1], width: c[2], height: c[3]))
@@ -48,18 +50,18 @@ struct Track: Codable, Identifiable, Equatable {
             crop = Letterbox.valid(newValue).map { r in [r.minX, r.minY, r.width, r.height].map { (Double($0) * 10000).rounded() / 10000 } }
         }
     }
-    var isLive: Bool { live == true }
+    package var isLive: Bool { live == true }
 
     /// A link to a stream rather than a file: live (or possibly live), so never opened twice (no second
     /// connection to look for subtitles), converted or resumed.
-    var isStream: Bool {
+    package var isStream: Bool {
         guard kind == .remote, let u = url else { return false }
         return isLive || needsInAppDecoder || u.pathExtension.lowercased() == "m3u8"
     }
     /// Played by Reel's own decoder straight away: protocols macOS's player doesn't speak (RTSP, RTMP, UDP,
     /// RTP), DASH, raw MPEG-TS over HTTP (broadcast / IPTV) and MJPEG camera feeds. HLS goes to macOS's
     /// player first (hardware decoding, AirPlay).
-    var needsInAppDecoder: Bool {
+    package var needsInAppDecoder: Bool {
         guard kind == .remote, let u = url else { return false }
         return MediaResolver.isStreamScheme(u) || ["mpd", "ts", "m2ts", "mts", "mjpg", "mjpeg"].contains(u.pathExtension.lowercased())
     }
@@ -67,7 +69,7 @@ struct Track: Codable, Identifiable, Equatable {
     /// A track as Reel would make it: a local file is a file link, a link is http(s) or a stream protocol, a
     /// YouTube, Bilibili or X track is an id. Tracks read from a playlist file that aren't are rebuilt from their
     /// plain link (with the same rules) or left out.
-    var isWellFormed: Bool {
+    package var isWellFormed: Bool {
         switch kind {
         case .local: return URL(string: source)?.isFileURL == true
         case .remote:
@@ -80,17 +82,17 @@ struct Track: Codable, Identifiable, Equatable {
     }
 
     /// True for WebM files/URLs (AVFoundation can't play these; WebKit or an ffmpeg conversion can).
-    var isWebM: Bool {
+    package var isWebM: Bool {
         guard kind == .local || kind == .remote, let u = url else { return false }
         return ["webm", "mkv"].contains(u.pathExtension.lowercased())
     }
 
-    var displayName: String {
+    package var displayName: String {
         if let n = customName, !n.trimmingCharacters(in: .whitespaces).isEmpty { return n }
         return autoTitle
     }
 
-    var subtitle: String {
+    package var subtitle: String {
         switch kind {
         case .local: return "Local file"
         case .youtube: return "YouTube"
@@ -105,7 +107,7 @@ struct Track: Codable, Identifiable, Equatable {
         }
     }
 
-    var url: URL? {
+    package var url: URL? {
         switch kind {
         case .local, .remote: return URL(string: source)
         case .youtube: return URL(string: "https://www.youtube.com/watch?v=\(source)")
@@ -118,49 +120,46 @@ struct Track: Codable, Identifiable, Equatable {
     }
 }
 
-struct Playlist: Codable, Identifiable {
-    var id = UUID()
-    var name: String
-    var tracks: [Track] = []
+package struct Playlist: Codable, Identifiable {
+    package var id = UUID()
+    package var name: String
+    package var tracks: [Track] = []
     /// Opened from a .reel file and not saved: it plays and can be edited, but isn't written to your
     /// playlists (and is gone after you quit) unless you save it.
-    var unsaved: Bool? = nil
-    var isUnsaved: Bool { unsaved == true }
+    package var unsaved: Bool? = nil
+    package var isUnsaved: Bool { unsaved == true }
+    package init(id: UUID = UUID(), name: String, tracks: [Track] = [], unsaved: Bool? = nil) {
+        self.id = id; self.name = name; self.tracks = tracks; self.unsaved = unsaved
+    }
 }
 
-/// Reel's own playlist file: `.reel` (JSON inside). Declared in Info.plist so Finder shows it with Reel's
-/// icon and double-clicking opens Reel. Older `.json` exports still import.
-extension UTType {
-    /// Its own document type (JSON inside, but not declared as JSON/text: Finder would draw the text as the icon).
-    static let reelPlaylist = UTType(exportedAs: "app.reel.reel-playlist", conformingTo: .data)
-}
 
 /// Reel's playlist file. The export button writes one; dropping one on Reel imports it as a new playlist.
 /// Each track is its name, source link, loop and skip — the type is worked out from the link.
 /// Reel's own saved playlists (Application Support/Reel/Playlists) are the same files with a little more
 /// kept: the playlist's id and place in the list, and each track's full details (ids, titles, length).
-struct PlaylistFile: Codable {
-    struct Entry: Codable {
-        var name: String
-        var source: String
-        var loop: Bool
-        var skip: Bool
+package struct PlaylistFile: Codable {
+    package struct Entry: Codable {
+        package var name: String
+        package var source: String
+        package var loop: Bool
+        package var skip: Bool
         /// The track's own volume (dB), so a levelled album sounds the same for whoever opens it.
-        var level: Double? = nil
+        package var level: Double? = nil
         /// Full details, in Reel's own saved playlists (ignored when importing someone's playlist).
-        var track: Track?
+        package var track: Track?
     }
-    var format = "reel-playlist"
-    var version = 2
-    var name: String
-    var id: UUID?
-    var position: Int?
-    var tracks: [Entry]
+    package var format = "reel-playlist"
+    package var version = 2
+    package var name: String
+    package var id: UUID?
+    package var position: Int?
+    package var tracks: [Entry]
 
     /// `full`: Reel's own saved copy (ids, position, whole tracks). Otherwise a file to share: files in your home
     /// folder are written as ~/… (no account name, and they open on another Mac with the same folders), and with
     /// `withoutSecrets` passwords and tokens are left out of links.
-    init(_ p: Playlist, full: Bool = false, position: Int? = nil, withoutSecrets: Bool = false) {
+    package init(_ p: Playlist, full: Bool = false, position: Int? = nil, withoutSecrets: Bool = false) {
         name = p.name
         if full { id = p.id; self.position = position }
         tracks = p.tracks.map { t in
@@ -176,13 +175,13 @@ struct PlaylistFile: Codable {
                                                          "key", "apikey", "api_key", "secret", "sig", "signature", "session", "sessionid", "sid"]
 
     /// A link with a password in it: user:password@ or a query value like the above.
-    static func hasSecrets(_ t: Track) -> Bool {
+    package static func hasSecrets(_ t: Track) -> Bool {
         guard t.kind == .remote, let c = URLComponents(string: t.source) else { return false }
         return c.password != nil || (c.queryItems ?? []).contains { secretQueryNames.contains($0.name.lowercased()) && !($0.value ?? "").isEmpty }
     }
 
     /// The link with those left out (the rest of it kept).
-    static func withoutSecrets(_ source: String) -> String {
+    package static func withoutSecrets(_ source: String) -> String {
         guard var c = URLComponents(string: source) else { return source }
         if c.password != nil { c.password = nil; c.user = nil }
         if let q = c.queryItems {
@@ -202,10 +201,10 @@ struct PlaylistFile: Codable {
     }
 
     /// Reads the current format, or the earlier one that stored whole tracks.
-    static func read(_ url: URL) -> [Track]? {
+    package static func read(_ url: URL) -> [Track]? {
         readNamed(url)?.1
     }
-    static func readNamed(_ url: URL) -> (String, [Track])? {
+    package static func readNamed(_ url: URL) -> (String, [Track])? {
         guard ["reel", "json"].contains(url.pathExtension.lowercased()), let data = try? Data(contentsOf: url) else { return nil }
         if let f = try? JSONDecoder().decode(PlaylistFile.self, from: data), f.format == "reel-playlist" {
             return (f.name, f.tracks.compactMap { e in
@@ -223,7 +222,7 @@ struct PlaylistFile: Codable {
     }
 
     /// One of Reel's saved playlists: the playlist (same id as before) and its place in the list.
-    static func readSaved(_ url: URL) -> (Playlist, Int?)? {
+    package static func readSaved(_ url: URL) -> (Playlist, Int?)? {
         guard let data = try? Data(contentsOf: url),
               let f = try? JSONDecoder().decode(PlaylistFile.self, from: data), f.format == "reel-playlist",
               let (name, tracks) = readNamed(url) else { return nil }
@@ -231,7 +230,7 @@ struct PlaylistFile: Codable {
     }
 
     /// The file's bytes. Throws rather than handing back something empty that could be written over a good file.
-    func encoded() throws -> Data {
+    package func encoded() throws -> Data {
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         return try enc.encode(self)
@@ -242,11 +241,11 @@ struct PlaylistFile: Codable {
 /// ~/Library/Application Support/Reel/Playlists — the same format Export writes, so you can copy them,
 /// back them up or share them. (Older versions kept everything in library.json; that's converted once
 /// and left where it was as a backup.)
-final class Library {
-    static let shared = Library()
-    static let changed = Notification.Name("ReelLibraryChanged")
+package final class Library {
+    package static let shared = Library()
+    package static let changed = Notification.Name("ReelLibraryChanged")
     /// Saving failed (posted on the main thread; userInfo["message"] says why). Posted once per new problem.
-    static let saveFailed = Notification.Name("ReelLibrarySaveFailed")
+    package static let saveFailed = Notification.Name("ReelLibrarySaveFailed")
     /// The last problem reported, so the same one isn't announced on every save (cleared by a save that works).
     private var reportedSaveError: String?
 
@@ -261,11 +260,11 @@ final class Library {
         }
     }
 
-    private(set) var playlists: [Playlist] = [] { didSet { revision &+= 1 } }
+    package private(set) var playlists: [Playlist] = [] { didSet { revision &+= 1 } }
     /// Goes up with every change to any playlist (for views that cache what they show).
-    private(set) var revision = 0
+    package private(set) var revision = 0
     /// Whether a saved library was already on disk when Reel started (i.e. not a fresh install).
-    private(set) var existedAtLaunch = false
+    package private(set) var existedAtLaunch = false
     private var saveWork: DispatchWorkItem?
     private let saveQueue = DispatchQueue(label: "reel.library.save")
 
@@ -281,14 +280,14 @@ final class Library {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Reel", isDirectory: true)
     }
     /// Where the playlists are saved (nil when testing with a single file).
-    static var folder: URL? { if case .folder(let d) = store { return d } else { return nil } }
+    package static var folder: URL? { if case .folder(let d) = store { return d } else { return nil } }
 
     /// File names (lowercased) Reel wrote or loaded in the folder — the only ones it ever deletes or replaces.
     private var owned = Set<String>()
     /// Playlist files in the folder that couldn't be read at launch (damaged, unreadable, from somewhere else):
     /// left exactly as they are, and their names are never reused. Reported once (`unreadableReported`).
-    private(set) var unreadableFiles: [String] = []
-    var unreadableReported = false
+    package private(set) var unreadableFiles: [String] = []
+    package var unreadableReported = false
     /// The single-file library (tests) exists but couldn't be read: nothing is saved over it.
     private var legacyReadOnly = false
     /// Each playlist's file name from the last save, for "Show in Finder".
@@ -330,22 +329,22 @@ final class Library {
         if migrate { saveNow() }
     }
 
-    func index(of id: UUID) -> Int? { playlists.firstIndex { $0.id == id } }
-    func playlist(_ id: UUID) -> Playlist? { index(of: id).map { playlists[$0] } }
+    package func index(of id: UUID) -> Int? { playlists.firstIndex { $0.id == id } }
+    package func playlist(_ id: UUID) -> Playlist? { index(of: id).map { playlists[$0] } }
 
     /// The saved .reel file for this playlist, if it has been written.
-    func fileURL(for id: UUID) -> URL? {
+    package func fileURL(for id: UUID) -> URL? {
         guard let dir = Self.folder, let name = fileNames[id] else { return nil }
         return dir.appendingPathComponent(name)
     }
 
-    func mutate(_ id: UUID, _ body: (inout Playlist) -> Void) {
+    package func mutate(_ id: UUID, _ body: (inout Playlist) -> Void) {
         guard let i = index(of: id) else { return }
         body(&playlists[i])
         didChange()
     }
 
-    func mutateTrack(_ trackID: UUID, _ body: (inout Track) -> Void) {
+    package func mutateTrack(_ trackID: UUID, _ body: (inout Track) -> Void) {
         for p in playlists.indices {
             if let t = playlists[p].tracks.firstIndex(where: { $0.id == trackID }) {
                 body(&playlists[p].tracks[t])
@@ -355,7 +354,7 @@ final class Library {
     }
 
     @discardableResult
-    func addPlaylist(named name: String) -> Playlist {
+    package func addPlaylist(named name: String) -> Playlist {
         let p = Playlist(name: name)
         playlists.append(p)
         didChange()
@@ -363,7 +362,7 @@ final class Library {
     }
 
     /// Moves playlists (by their current positions) to sit before `row` — the playlists list's drag to reorder.
-    func movePlaylists(_ rows: [Int], to row: Int) {
+    package func movePlaylists(_ rows: [Int], to row: Int) {
         let rows = rows.filter { $0 < playlists.count }.sorted()
         let moving = rows.map { playlists[$0] }
         let before = rows.filter { $0 < row }.count
@@ -374,7 +373,7 @@ final class Library {
 
     /// A .reel file opened from Finder (or dropped on the video): if it's one of your saved playlists, that
     /// playlist; if it's already open, that one; otherwise a new *unsaved* playlist that isn't kept unless you save it.
-    func open(file url: URL) -> Playlist? {
+    package func open(file url: URL) -> Playlist? {
         let u = url.standardizedFileURL.resolvingSymlinksInPath()
         if let dir = Self.folder, u.deletingLastPathComponent().path == dir.standardizedFileURL.resolvingSymlinksInPath().path,
            let id = fileNames.first(where: { $0.value.lowercased() == u.lastPathComponent.lowercased() })?.key, let p = playlist(id) {
@@ -392,7 +391,7 @@ final class Library {
     }
 
     /// A playlist to play without saving (a YouTube playlist you chose to just play).
-    func openUnsaved(named name: String, tracks: [Track]) -> Playlist {
+    package func openUnsaved(named name: String, tracks: [Track]) -> Playlist {
         var p = Playlist(name: name)
         p.tracks = tracks
         p.unsaved = true
@@ -402,7 +401,7 @@ final class Library {
     }
 
     /// Keeps an unsaved playlist: it's written to your playlists from now on (name made unique among them).
-    func save(_ id: UUID) {
+    package func save(_ id: UUID) {
         guard let p = playlist(id), p.isUnsaved else { return }
         var name = p.name, n = 2
         while playlists.contains(where: { $0.id != id && !$0.isUnsaved && $0.name.lowercased() == name.lowercased() }) { name = "\(p.name) \(n)"; n += 1 }
@@ -411,7 +410,7 @@ final class Library {
     }
 
     /// Adds an exported playlist as a new one (fresh ids, name made unique).
-    func importPlaylist(named base: String, tracks: [Track]) -> Playlist {
+    package func importPlaylist(named base: String, tracks: [Track]) -> Playlist {
         var name = base, n = 2
         while playlists.contains(where: { !$0.isUnsaved && $0.name == name }) { name = "\(base) \(n)"; n += 1 }   // only your saved ones count
         var p = Playlist(name: name)
@@ -421,14 +420,14 @@ final class Library {
         return p
     }
 
-    func removePlaylist(_ id: UUID) {
+    package func removePlaylist(_ id: UUID) {
         playlists.removeAll { $0.id == id }
         openedFrom[id] = nil
         if !playlists.contains(where: { !$0.isUnsaved }) { playlists.insert(Playlist(name: "Playlist 1"), at: 0) }
         didChange()
     }
 
-    func nextPlaylistName() -> String {
+    package func nextPlaylistName() -> String {
         var n = playlists.count + 1
         while playlists.contains(where: { $0.name == "Playlist \(n)" }) { n += 1 }
         return "Playlist \(n)"
@@ -443,7 +442,7 @@ final class Library {
         saveQueue.asyncAfter(deadline: .now() + 0.4, execute: work)
     }
 
-    func saveNow() {
+    package func saveNow() {
         saveWork?.cancel()
         let job = saveJob()
         saveQueue.sync { job() }
@@ -519,14 +518,14 @@ final class Library {
 
 /// Hearing is logarithmic, so the volume percentage is a position on a decibel scale, not an
 /// amplitude: 100% = 0 dB, every step down is the same number of dB quieter, 0% = silent.
-enum Loudness {
+package enum Loudness {
     /// Quietest audible level (just above 0%) sits this far below full volume.
-    static let rangeDB: Float = 45
+    package static let rangeDB: Float = 45
     /// Below this level the curve fades linearly to true silence instead of jumping to it.
     private static let taper: Float = 0.05
 
     /// Level (0…1, what the % shows) → amplitude gain for the player (0…1).
-    static func gain(_ level: Float) -> Float {
+    package static func gain(_ level: Float) -> Float {
         let p = max(0, min(1, level))
         guard p > 0 else { return 0 }
         let g = powf(10, (p - 1) * rangeDB / 20)
@@ -534,37 +533,29 @@ enum Loudness {
     }
 
     /// Inverse of `gain` (used once to convert an old saved volume).
-    static func level(forGain g: Float) -> Float {
+    package static func level(forGain g: Float) -> Float {
         guard g > 0 else { return 0 }
         return max(taper, min(1, 1 + 20 * log10f(min(1, g)) / rangeDB))
     }
 }
 
-enum Prefs {
-    static var alwaysOnTop: Bool {
+package enum Prefs {
+    package static var alwaysOnTop: Bool {
         get { UserDefaults.standard.object(forKey: "alwaysOnTop") as? Bool ?? true }   // on unless you turn it off
         set { UserDefaults.standard.set(newValue, forKey: "alwaysOnTop") }
     }
     /// Black bars that are part of a video's picture are cut, and the window takes the shape of what's left.
-    static var cropBars: Bool {
+    package static var cropBars: Bool {
         get { UserDefaults.standard.object(forKey: "cropBars") as? Bool ?? true }   // on unless you turn it off
         set { UserDefaults.standard.set(newValue, forKey: "cropBars") }
     }
-    /// The volume *level* you see as a percentage (0…1, perceptual — see `Loudness`).
-    /// Older versions stored the raw gain under "volume"; that's converted so it sounds the same.
-    /// Reel's hotkeys while the mouse is over it, even when another app is active. Off by default, but
-    /// allowing Reel in Privacy & Security → Accessibility counts as turning it on (until you switch it off).
-    static var hoverHotkeys: Bool {
-        get { UserDefaults.standard.object(forKey: "hoverHotkeys") as? Bool ?? HoverHotkeys.isTrusted }
-        set { UserDefaults.standard.set(newValue, forKey: "hoverHotkeys") }
-    }
     /// The version of Reel that ran last time (nil before the first run of a version that keeps track):
     /// how Reel tells "an update cost me a permission" from "it was switched off in Settings".
-    static var lastRunVersion: String? {
+    package static var lastRunVersion: String? {
         get { UserDefaults.standard.string(forKey: "lastRunVersion") }
         set { UserDefaults.standard.set(newValue, forKey: "lastRunVersion") }
     }
-    static var volume: Float {
+    package static var volume: Float {
         get {
             if let v = UserDefaults.standard.object(forKey: "volumeLevel") as? Float { return v }
             if let g = UserDefaults.standard.object(forKey: "volume") as? Float { return Loudness.level(forGain: g) }
@@ -573,11 +564,11 @@ enum Prefs {
         set { UserDefaults.standard.set(newValue, forKey: "volumeLevel") }
     }
     /// Shuffle the playlist's order (S). Kept between launches.
-    static var shuffle: Bool {
+    package static var shuffle: Bool {
         get { UserDefaults.standard.bool(forKey: "shuffle") }
         set { UserDefaults.standard.set(newValue, forKey: "shuffle") }
     }
-    static var lastPlaylist: String? {
+    package static var lastPlaylist: String? {
         get { UserDefaults.standard.string(forKey: "lastPlaylist") }
         set { UserDefaults.standard.set(newValue, forKey: "lastPlaylist") }
     }
