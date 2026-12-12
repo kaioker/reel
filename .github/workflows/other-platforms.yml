@@ -144,7 +144,12 @@ jobs:
           for arch in x86_64 aarch64; do
             echo "== $arch"
             run=""; [ "$arch" = aarch64 ] && run=qemu-aarch64-static  # see "Make the AppImages"
-            [ "$arch" = aarch64 ] && export QEMU_LD_PREFIX=/usr/aarch64-linux-gnu
+            if [ "$arch" = aarch64 ]; then
+              # yt-dlp's ARM build uses the system's C library and zlib, which every ARM Linux has but this x86
+              # machine doesn't: give qemu ARM copies (zlib from mpv's AppImage, which carries its own libraries)
+              export QEMU_LD_PREFIX=/usr/aarch64-linux-gnu
+              sudo cp -L "AppDir-$arch/usr/bin/mpv/lib/libz.so.1" /usr/aarch64-linux-gnu/lib/
+            fi
             "AppDir-$arch/usr/bin/mpv/yt-dlp" --version
             # mpv from the AppImage decodes a picture with no screen or speakers, started the way reel-mpv starts it
             # (its own folder as APPDIR, no APPIMAGE, updates off, yt-dlp on PATH: see mpvEnvironment in main.swift)
