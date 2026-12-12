@@ -15,6 +15,9 @@
 //   reel-mpv --check                                         which mpv and yt-dlp it uses
 import Foundation
 import ReelCore
+#if os(Windows)
+import WinSDK
+#endif
 
 let usage = """
     Reel — a small video player that stays on top (playing through mpv)
@@ -69,6 +72,9 @@ struct Session: Encodable {
     var start: Int
     var startTime: Double?
     var paused: Bool
+    /// mpv's volume and shuffle as you left them.
+    var volume: Double? = State.load().volume
+    var shuffle: Bool? = State.load().shuffle
 }
 
 func session(for p: Playlist, start: Int, at time: Double? = nil, paused: Bool) -> Session {
@@ -109,6 +115,25 @@ func mpvEnvironment(for mpv: String) -> [String: String] {
     return env
 }
 
+/// On Linux, mpv's X11 clipboard only knows the clipboard if it watches it. And on a Wayland desktop a Wayland
+/// window can't stay on top or choose where it opens (KDE and GNOME both refuse), which Reel's small floating
+/// window needs: so when the desktop also runs X11 programs (XWayland, on nearly every one), mpv draws its
+/// window through X11 and reads the clipboard there too. REEL_WAYLAND=1 keeps it a Wayland window.
+func linuxWindowArguments() -> [String] {
+    #if os(Linux)
+    let env = ProcessInfo.processInfo.environment
+    func has(_ k: String) -> Bool { !(env[k] ?? "").isEmpty }
+    var args = ["--clipboard-monitor=yes"]
+    if (has("WAYLAND_DISPLAY") || has("WAYLAND_SOCKET")) && has("DISPLAY") && env["REEL_WAYLAND"] != "1" {
+        // the trailing comma lets mpv fall back to its usual choices if X11 doesn't work after all
+        args += ["--gpu-context=x11vk,x11egl,", "--clipboard-xwayland=yes"]
+    }
+    return args
+    #else
+    return []
+    #endif
+}
+
 func mpvArguments(script: String) -> [String] {
     // mpv plays YouTube through yt-dlp: the same one ReelCore uses
     (ytDlp.map { ["--script-opts-append=ytdl_hook-ytdl_path=" + $0] } ?? []) + [
@@ -116,6 +141,10 @@ func mpvArguments(script: String) -> [String] {
         "--autofit=640x360", "--geometry=-24-72", "--snap-window", "--msg-level=all=warn",
         // drops are added to the playlist (Reel's script reads them), never replace it
         "--drag-and-drop=append",
+        // a computer with no graphics driver (a virtual machine, a very old PC) only has a software renderer:
+        // mpv refuses it by default and shows a black window, so use it — slow, but you see the video
+        "--gpu-sw=yes",
+    ] + linuxWindowArguments() + [
         // Reel's panel says where to paste and drop when there's nothing to play, instead of mpv's logo
         "--script-opts-append=osc-idlescreen=no",
         "--script=" + script,
@@ -124,6 +153,10 @@ func mpvArguments(script: String) -> [String] {
 
 // MARK: Running
 
+#if os(Windows)
+// what reel-mpv prints is UTF-8: tell the console, or names with accents come out garbled
+SetConsoleOutputCP(UINT(CP_UTF8))
+#endif
 var arguments = Array(CommandLine.arguments.dropFirst())
 let ytDlp = ytDlpPath()
 MediaResolver.otherYtDlp.withLock { $0 = ytDlp }

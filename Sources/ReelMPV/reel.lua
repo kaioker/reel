@@ -49,7 +49,11 @@ local start_for, start_time = nil, nil   -- start this track at this spot (once)
 local last_time, last_duration = nil, nil
 local shuffled = false
 local panel_open, sel, top = false, 1, 1
-local render                                  -- (defined with the panel)
+local view = "tracks"     -- the panel shows the playlist ("tracks") or all your playlists ("playlists")
+local lists, list_sel = {}, 1                 -- that list of playlists, and the one selected in it
+local filter = nil                            -- search text while searching (Ctrl+F): only matches are shown
+local render, set_panel                       -- (defined with the panel)
+local save_settings                           -- (defined further down)
 
 local function index_of(t)
     for i, x in ipairs(tracks) do if x == t then return i end end
@@ -180,6 +184,14 @@ end)
 mp.register_event("file-loaded", function()
     last_time, last_duration = nil, nil
     current = entry_track[current_entry()]
+    -- tracks skipped (K) while they played, or played anyway: out of the order again once something else plays
+    for _, t in ipairs(tracks) do
+        if t.entry and not t.playable and t ~= current then
+            local p = entry_pos(t.entry)
+            entry_track[t.entry], t.entry = nil, nil
+            if p then mp.commandv("playlist-remove", tostring(p)) end
+        end
+    end
     if current then
         sel = index_of(current) or sel
         mp.set_property("title", current.title)
@@ -313,6 +325,7 @@ local function toggle_shuffle()
     shuffled = not shuffled
     if shuffled then mp.commandv("playlist-shuffle") else mp.commandv("playlist-unshuffle"); sync_order() end
     osd(shuffled and "Shuffle on" or "Shuffle off")
+    save_settings()
 end
 
 local speeds = { 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2 }
@@ -404,6 +417,315 @@ local function new_playlist()
     osd("New playlist “" .. p.name .. "”: paste or drop to add")
 end
 
+-- MARK: Changes from the backend (undo, sort, keeping)
+
+--- Shows the playlist as reel-mpv now has it, carrying on with what's playing. `by_index`: the tracks got new ids
+--- (kept as a new playlist), so the playing one is found by its place instead.
+local function refresh_list(c, by_index)
+    local keep = current and current.entry
+    local cur_id, cur_i = current and current.id, current and index_of(current)
+    local n = mp.get_property_number("playlist-count", 0)
+    for i = n - 1, 0, -1 do
+        if mp.get_property_number("playlist/" .. i .. "/id") ~= keep then mp.commandv("playlist-remove", tostring(i)) end
+    end
+    local old = current
+    entry_track, tracks = {}, c.tracks or {}
+    if playlist then playlist.name = c.name end
+    current = nil
+    for i, t in ipairs(tracks) do
+        if keep and ((by_index and i == cur_i) or (not by_index and t.id == cur_id)) then
+            t.entry, entry_track[keep], current = keep, t, t
+        elseif t.playable then
+            append_entry(t)
+        end
+    end
+    -- the playing track isn't in the playlist any more: it finishes, then the playlist carries on
+    if keep and not current then entry_track[keep], current = old, old end
+    if shuffled then mp.commandv("playlist-shuffle") else sync_order() end
+    sel = math.max(1, math.min(current and index_of(current) or sel, #tracks))
+    render()
+end
+
+-- MARK: Track settings
+
+--- The track K and the track-volume keys act on: the selected one while the panel is open, else what's playing.
+local function target_track()
+    if panel_open and view == "tracks" and tracks[sel] then return tracks[sel] end
+    return current
+end
+
+local function toggle_skip()
+    local t = target_track()
+    if not t then return end
+    t.skip = not t.skip
+    t.playable = (not t.skip) and t.available ~= false
+    if playlist then edit({ op = "skip", track = t.id, value = t.skip }) end
+    if t.playable and not t.entry then
+        append_entry(t); sync_order()
+    elseif not t.playable and t.entry and t ~= current then
+        local p = entry_pos(t.entry)
+        entry_track[t.entry], t.entry = nil, nil
+        if p then mp.commandv("playlist-remove", tostring(p)) end
+    end
+    osd(t.skip and ("Skipping “" .. t.title .. "”") or ("Playing “" .. t.title .. "” again"))
+    render()
+end
+
+--- The track's own volume, in dB on top of mpv's (−24 to +12), as the Mac's ⌥⌘↑ / ⌥⌘↓. `delta` nil resets it.
+local function change_level(delta)
+    local t = target_track()
+    if not t then return end
+    local l = delta and math.max(-24, math.min(12, (t.level or 0) + delta)) or 0
+    t.level = l
+    if t == current then
+        mp.set_property("file-local-options/af", l ~= 0 and string.format("lavfi=[volume=%.2fdB]", l) or "")
+    end
+    if playlist then edit({ op = "level", track = t.id, level = l }) end
+    osd(l == 0 and "Track volume: normal" or string.format("Track volume %+d dB", l))
+    render()
+end
+
+-- MARK: Your playlists, search, sort, undo
+
+local function trim(text) return (text or ""):gsub("^%s+", ""):gsub("%s+$", "") end
+
+--- Re-reads your playlists for the playlists list, selecting the shown one (or keeping the selection).
+local function load_lists(keep_sel)
+    local r = backend({ "playlists" })
+    lists = r and r.playlists or {}
+    if not keep_sel then
+        list_sel = 1
+        for i, p in ipairs(lists) do if playlist and p.id == playlist.id then list_sel = i end end
+    end
+    list_sel = math.max(1, math.min(list_sel, #lists))
+end
+
+local function show_view(v)
+    view = v
+    if v == "playlists" then load_lists() end
+    render()
+end
+
+--- Opens one of your playlists from the list: its first track, paused if you were paused (as ⌘↑ / ⌘↓).
+local function open_list(p)
+    if not p then return end
+    local c = backend({ "playlist", p.id })
+    if not c then return end
+    record(true)
+    load_list({ id = c.id, name = c.name }, c.tracks, first_playable(c.tracks), nil, mp.get_property_bool("pause"))
+    view = "tracks"
+    osd("“" .. c.name .. "”")
+    render()
+end
+
+local confirm = nil    -- { what, id, until }: a second press within 3 s does it
+local function confirmed(what, id, prompt)
+    local now = mp.get_time()
+    if confirm and confirm.what == what and confirm.id == id and now < confirm["until"] then confirm = nil; return true end
+    confirm = { what = what, id = id, ["until"] = now + 3 }
+    mp.osd_message(prompt, 3)
+    return false
+end
+
+local function delete_list()
+    local p = lists[list_sel]
+    if not p then return end
+    if not confirmed("delete", p.id, "Press Delete again to delete “" .. p.name .. "” (Ctrl+Z brings it back)") then return end
+    backend({ "edit", utils.format_json({ op = "delete-playlist", playlist = p.id }) })
+    osd("Deleted “" .. p.name .. "”")
+    if playlist and p.id == playlist.id then
+        load_lists(true)
+        local next_list = lists[math.min(list_sel, #lists)]
+        if next_list then open_list(next_list); show_view("playlists") end
+    else
+        load_lists(true); render()
+    end
+end
+
+local function clear_list()
+    local p = (view == "playlists") and lists[list_sel] or playlist
+    if not p then return end
+    if not confirmed("clear", p.id, "Press Ctrl+Delete again to empty “" .. p.name .. "” (Ctrl+Z undoes it)") then return end
+    backend({ "edit", utils.format_json({ op = "clear-playlist", playlist = p.id }) })
+    if playlist and p.id == playlist.id then refresh_list({ name = playlist.name, tracks = {} }) end
+    if view == "playlists" then load_lists(true) end
+    osd("Emptied “" .. p.name .. "”")
+    render()
+end
+
+local function move_list(delta)
+    local to = list_sel + delta
+    local p = lists[list_sel]
+    if not p or to < 1 or to > #lists then return end
+    backend({ "edit", utils.format_json({ op = "move-playlist", playlist = p.id, to = to - 1 }) })
+    lists[list_sel], lists[to] = lists[to], lists[list_sel]
+    list_sel = to
+    render()
+end
+
+local function rename_list()
+    local p = lists[list_sel]
+    if not p or not input_ok then return end
+    input.get({
+        prompt = "Playlist name: ", default_text = p.name,
+        submit = function(text)
+            input.terminate()
+            text = trim(text)
+            if text == "" then return end
+            edit({ op = "rename-playlist", playlist = p.id, name = text })
+            p.name = text
+            if playlist and playlist.id == p.id then playlist.name = text end
+            render()
+        end,
+    })
+end
+
+--- Tracks that match the search, as positions in `tracks` (all of them when not searching).
+local function shown()
+    local out = {}
+    local f = filter and filter:lower()
+    for i, t in ipairs(tracks) do
+        if not f or f == "" or t.title:lower():find(f, 1, true) or (t.subtitle or ""):lower():find(f, 1, true) then out[#out + 1] = i end
+    end
+    return out
+end
+
+local function search()
+    if not input_ok then osd("Searching needs mpv 0.39 or later"); return end
+    if view ~= "tracks" then view = "tracks" end
+    if not panel_open then set_panel(true) end
+    filter = ""
+    input.get({
+        prompt = "Search: ",
+        edited = function(text)
+            filter = text
+            local m = shown()
+            if m[1] then sel = m[1] end
+            top = 1
+            render()
+        end,
+        submit = function()
+            input.terminate()
+            local m = shown()
+            filter = nil
+            if m[1] then sel = m[1]; play_track(tracks[sel]) else osd("No match") end
+            render()
+        end,
+        closed = function() filter = nil; render() end,
+    })
+end
+
+local sorts = {
+    { "title", "Title A–Z" }, { "title-reverse", "Title Z–A" }, { "shortest", "Shortest first" }, { "longest", "Longest first" },
+}
+local function sort_by(how, label)
+    if not playlist then osd("Sorting is for playlists"); return end
+    local c = backend({ "edit", utils.format_json({ op = "sort", playlist = playlist.id, name = how }) })
+    if not c then return end
+    refresh_list(c)
+    osd("Sorted: " .. label:lower() .. " · Ctrl+Z to undo")
+end
+
+local function choose_sort()
+    if not input_ok or not input.select then
+        -- older mpv: each press goes on to the next order
+        local i = 1
+        for k, v in ipairs(sorts) do if v[1] == (playlist and playlist.sorted) then i = k % #sorts + 1 end end
+        if playlist then playlist.sorted = sorts[i][1] end
+        sort_by(sorts[i][1], sorts[i][2])
+        return
+    end
+    local items = {}
+    for _, v in ipairs(sorts) do items[#items + 1] = v[2] end
+    input.select({ prompt = "Sort by: ", items = items, submit = function(i) sort_by(sorts[i][1], sorts[i][2]) end })
+end
+
+local function undo()
+    local r = backend({ "edit", utils.format_json({ op = "undo" }) })
+    if not r then osd("Nothing to undo"); return end
+    local c = r.playlist
+    if playlist and c.id == playlist.id then
+        refresh_list(c)
+    elseif view == "playlists" then
+        load_lists(true)
+    end
+    if view == "playlists" then load_lists(true) end
+    osd("Undid " .. r.label:lower() .. (playlist and c.id == playlist.id and "" or (" in “" .. c.name .. "”")))
+    render()
+end
+
+--- The tracks opened on their own, described for reel-mpv (keeping them, or exporting them).
+local function loose_tracks()
+    local out = {}
+    for _, t in ipairs(tracks) do
+        out[#out + 1] = { name = t.title, source = t.source, loop = t.loop, skip = t.skip, level = t.level ~= 0 and t.level or nil }
+    end
+    return out
+end
+
+--- Ctrl+S: things opened on their own become one of your playlists (as the Mac's Save on "Not saved").
+local function keep_tracks()
+    if playlist then osd("“" .. playlist.name .. "” is already kept"); return end
+    if #tracks == 0 then osd("Nothing to keep yet"); return end
+    local function keep(name)
+        local c = backend({ "edit", utils.format_json({ op = "keep", name = name, tracks = loose_tracks() }) })
+        if not c then return end
+        playlist = { id = c.id, name = c.name }
+        mp.set_property("loop-playlist", "inf")
+        refresh_list(c, true)
+        osd("Kept as “" .. c.name .. "”")
+    end
+    if not input_ok then keep("") return end
+    input.get({ prompt = "Keep as playlist: ", default_text = "", submit = function(text) input.terminate(); keep(trim(text)) end })
+end
+
+--- Ctrl+E: a .reel file to share (your Documents folder unless you type another path).
+local function export_list()
+    local name = (view == "playlists" and lists[list_sel] and lists[list_sel].name) or (playlist and playlist.name) or "Opened"
+    local pid = (view == "playlists" and lists[list_sel] and lists[list_sel].id) or (playlist and playlist.id)
+    local r = backend({ "edit", utils.format_json({ op = "export-path", name = name }) })
+    local function export(path)
+        local out = backend({ "edit", utils.format_json({ op = "export", path = path, playlist = pid, name = name,
+                                                          tracks = (not pid) and loose_tracks() or nil }) })
+        if out then mp.osd_message("Saved “" .. out.path .. "”", 4) else osd("Couldn't save it there") end
+    end
+    if not input_ok then if r then export(r.path) end return end
+    input.get({ prompt = "Export to: ", default_text = r and r.path or "", submit = function(text)
+        input.terminate()
+        text = trim(text)
+        if text ~= "" then export(text) end
+    end })
+end
+
+-- MARK: Adding from a link or the file picker
+
+local function open_location()
+    if not input_ok then osd("Typing a link needs mpv 0.39 or later · paste it with Ctrl+V"); return end
+    input.get({ prompt = "Open link: ", submit = function(text)
+        input.terminate()
+        add_text(text, panel_open and view == "tracks" and row_at() or nil)
+    end })
+end
+
+local function choose_files()
+    osd("Choose files…")
+    backend({ "choose-files" }, function(r)
+        local text = r and r.text or ""
+        if text:match("^%s*$") then mp.osd_message("", 0); return end
+        add_text(text, nil)
+    end)
+end
+
+-- MARK: Remembered between runs (volume, shuffle)
+
+local settings_timer = nil
+save_settings = function()
+    if settings_timer then settings_timer:kill() end
+    settings_timer = mp.add_timeout(1, function()
+        edit({ op = "settings", volume = mp.get_property_number("volume"), value = shuffled })
+    end)
+end
+
 -- MARK: The playlist panel
 
 local overlay = mp.create_osd_overlay("ass-events")
@@ -420,6 +742,19 @@ local function layout()
     return { w = w, h = h, row = row, x = w - pw, pw = pw, head = math.floor(row * 1.4), foot = math.floor(row * 0.9) }
 end
 
+-- Shortens text to about `width` pixels at font size `fs`, ending in "…" (ASS can't do it itself, so this goes
+-- by an average letter width; whole UTF-8 characters, never half of one).
+local function fit(s, width, fs)
+    local max = math.max(4, math.floor(width / (fs * 0.5)))
+    local n, cut = 0, nil
+    for pos in s:gmatch("()[^\128-\191]") do
+        n = n + 1
+        if n == max then cut = pos end
+        if n > max then return s:sub(1, cut - 1) .. "…" end
+    end
+    return s
+end
+
 local function visible_rows(L) return math.max(1, math.floor((L.h - L.head - L.foot) / L.row)) end
 
 render = function()
@@ -427,9 +762,6 @@ render = function()
     local L = layout()
     overlay.res_x, overlay.res_y = L.w, L.h
     local rows = visible_rows(L)
-    if sel < top then top = sel end
-    if sel > top + rows - 1 then top = sel - rows + 1 end
-    top = math.max(1, math.min(top, math.max(1, #tracks - rows + 1)))
     local fs, pad = math.floor(L.row * 0.62), math.floor(L.row * 0.4)
     local clip = string.format("\\clip(%d,%d,%d,%d)", L.x, 0, L.w, L.h)
     local function box(x, y, w, h, color, alpha)
@@ -439,56 +771,106 @@ render = function()
         return string.format("{\\an7\\pos(%d,%d)\\fs%d\\bord0\\shad1\\4a&HA0&\\1c&H%s&%s%s}%s", x, y, size, color, clip, extra or "", s)
     end
     local out = { box(L.x, 0, L.pw, L.h, "141414", "18") }
-    local name = playlist and playlist.name or "Opened"
-    out[#out + 1] = text(L.x + pad, math.floor(L.row * 0.3), esc(name), math.floor(fs * 1.15), "FFFFFF", "\\b1")
-    out[#out + 1] = text(L.x + L.pw - pad - fs * 4, math.floor(L.row * 0.4), #tracks .. (#tracks == 1 and " track" or " tracks"), math.floor(fs * 0.8), "A0A0A0")
-    if #tracks == 0 then
-        out[#out + 1] = text(L.x + pad, L.head + pad, "Paste (Ctrl+V) or drop videos,\\Nfiles and links here", fs, "C8C8C8")
+    local function row_y(k) return L.head + (k - 1) * L.row end
+    local function title_y(k) return row_y(k) + math.floor((L.row - fs) / 2) - 1 end
+    local hint
+
+    if view == "playlists" then
+        out[#out + 1] = text(L.x + pad, math.floor(L.row * 0.3), "‹ Playlists", math.floor(fs * 1.15), "FFFFFF", "\\b1")
+        out[#out + 1] = text(L.x + L.pw - pad - fs * 4, math.floor(L.row * 0.4), #lists .. (#lists == 1 and " playlist" or " playlists"), math.floor(fs * 0.8), "A0A0A0")
+        if list_sel < top then top = list_sel end
+        if list_sel > top + rows - 1 then top = list_sel - rows + 1 end
+        top = math.max(1, math.min(top, math.max(1, #lists - rows + 1)))
+        for i = top, math.min(#lists, top + rows - 1) do
+            local p, k = lists[i], i - top + 1
+            if i == list_sel then out[#out + 1] = box(L.x, row_y(k), L.pw, L.row, "FFFFFF", "D8") end
+            local here = playlist and p.id == playlist.id
+            local count = p.count .. (p.count == 1 and " track" or " tracks")
+            out[#out + 1] = text(L.x + pad, title_y(k), (here and "▶ " or "    ") .. esc(fit(p.name, L.pw - 2 * pad - fs * 6, fs))
+                .. "  {\\1c&HA0A0A0&}" .. count, fs, here and "D27BFF" or "FFFFFF")
+        end
+        hint = "Enter open · F2 rename · Del delete · Shift+↑↓ move · Ctrl+N new · Ctrl+E export · Esc back"
+    else
+        local list = shown()
+        local pos = 1
+        for k, i in ipairs(list) do if i == sel then pos = k end end
+        if pos < top then top = pos end
+        if pos > top + rows - 1 then top = pos - rows + 1 end
+        top = math.max(1, math.min(top, math.max(1, #list - rows + 1)))
+        local name = playlist and playlist.name or "Opened"
+        out[#out + 1] = text(L.x + pad, math.floor(L.row * 0.3), esc(fit(name, L.pw - 2 * pad - fs * 6, fs * 1.15)), math.floor(fs * 1.15), "FFFFFF", "\\b1")
+        local count = filter and (#list .. " of " .. #tracks) or (#tracks .. (#tracks == 1 and " track" or " tracks"))
+        out[#out + 1] = text(L.x + L.pw - pad - fs * 4, math.floor(L.row * 0.4), count, math.floor(fs * 0.8), "A0A0A0")
+        if #tracks == 0 then
+            out[#out + 1] = text(L.x + pad, L.head + pad, "Paste (Ctrl+V) or drop videos,\\Nfiles and links here", fs, "C8C8C8")
+        end
+        for k = top, math.min(#list, top + rows - 1) do
+            local i = list[k]
+            local t, r = tracks[i], k - top + 1
+            if i == sel then out[#out + 1] = box(L.x, row_y(r), L.pw, L.row, "FFFFFF", "D8") end
+            local playing = (t == current)
+            local mark = playing and "▶ " or "    "
+            local color = playing and "D27BFF" or (t.playable and "FFFFFF" or "808080")
+            local extra = (t.skip and "\\s1" or "")
+            local tags = {}
+            if t.loop then tags[#tags + 1] = "↻" end
+            if t.live then tags[#tags + 1] = "● Live" end
+            if t.level and t.level ~= 0 then tags[#tags + 1] = string.format("%+.0f dB", t.level) end
+            local tagtext = table.concat(tags, " ")
+            local suffix = #tags > 0 and ("  {\\1c&HA0A0A0&\\s0}" .. tagtext) or ""
+            local room = L.pw - 2 * pad - fs * 1.5 - (#tags > 0 and (#tagtext + 2) * fs * 0.5 or 0)
+            out[#out + 1] = text(L.x + pad, title_y(r), mark .. esc(fit(t.title, room, fs)) .. suffix, fs, color, extra)
+        end
+        hint = playlist and "Enter play · K skip · Del remove · Shift+↑↓ move · F2 rename · Ctrl+F search · Ctrl+Shift+S sort · Ctrl+Z undo · Shift+Tab playlists"
+            or "Enter play · Del remove · Ctrl+S keep as a playlist · Ctrl+F search · Shift+Tab playlists"
     end
-    for i = top, math.min(#tracks, top + rows - 1) do
-        local t = tracks[i]
-        local y = L.head + (i - top) * L.row
-        if i == sel then out[#out + 1] = box(L.x, y, L.pw, L.row, "FFFFFF", "D8") end
-        local playing = (t == current)
-        local mark = playing and "▶ " or "    "
-        local color = playing and "D27BFF" or (t.playable and "FFFFFF" or "808080")
-        local extra = (t.skip and "\\s1" or "")
-        local tags = {}
-        if t.loop then tags[#tags + 1] = "↻" end
-        if t.live then tags[#tags + 1] = "● Live" end
-        if t.level and t.level ~= 0 then tags[#tags + 1] = string.format("%+.0f dB", t.level) end
-        local suffix = #tags > 0 and ("  {\\1c&HA0A0A0&\\s0}" .. table.concat(tags, " ")) or ""
-        out[#out + 1] = text(L.x + pad, y + math.floor((L.row - fs) / 2) - 1, mark .. esc(t.title) .. suffix, fs, color, extra)
-    end
-    local hint = "Enter play · Del remove · Shift+↑↓ move · F2 rename · Ctrl+V paste · Ctrl+↑↓ playlists"
-    out[#out + 1] = text(L.x + pad, L.h - L.foot + math.floor(L.foot * 0.2), hint, math.floor(fs * 0.7), "909090")
+    out[#out + 1] = text(L.x + pad, L.h - L.foot + math.floor(L.foot * 0.2), esc(fit(hint, L.pw - 2 * pad, fs * 0.7)), math.floor(fs * 0.7), "909090")
     overlay.data = table.concat(out, "\n")
     overlay:update()
 end
 
 mp.observe_property("osd-dimensions", "native", function() if panel_open then render() end end)
 
-row_at = function()
+--- Where the pointer is on the panel: "head", a row number counted from the top of what's shown, "below" (past
+--- the last row), or nil (not on the panel).
+local function panel_spot()
     local m = mp.get_property_native("mouse-pos")
     if not m or not m.hover then return nil end
     local L = layout()
-    if m.x < L.x or m.y < L.head or m.y > L.h - L.foot then return nil end
-    local i = top + math.floor((m.y - L.head) / L.row)
-    return math.min(i, #tracks + 1)
+    if m.x < L.x or m.y > L.h - L.foot then return nil end
+    if m.y < L.head then return "head" end
+    return math.floor((m.y - L.head) / L.row) + 1
 end
 
-local panel_keys = {}
-local function set_panel(open)
+--- The track position under the pointer (where a paste or drop goes), or nil. Past the last row: the end.
+row_at = function()
+    if not panel_open or view ~= "tracks" then return nil end
+    local k = panel_spot()
+    if type(k) ~= "number" then return nil end
+    local list = shown()
+    local i = list[top + k - 1]
+    return i or (#tracks + 1)
+end
+
+set_panel = function(open)
     panel_open = open
     if open then
         if current then sel = index_of(current) or sel end
         mp.add_forced_key_binding("MBTN_LEFT", "reel-panel-click", function()
-            local i = row_at()
-            if i and tracks[i] then sel = i; play_track(tracks[i]); render()
-            elseif not i then set_panel(false) end
+            local k = panel_spot()
+            if k == nil then set_panel(false)
+            elseif k == "head" then show_view(view == "tracks" and "playlists" or "tracks")
+            elseif view == "playlists" then
+                local i = top + k - 1
+                if lists[i] then list_sel = i; open_list(lists[i]) end
+            else
+                local i = shown()[top + k - 1]
+                if i then sel = i; play_track(tracks[i]); render() end
+            end
         end)
     else
         mp.remove_key_binding("reel-panel-click")
+        view, filter = "tracks", nil
     end
     render()
 end
@@ -505,26 +887,57 @@ bind({ "SPACE" }, "pause", function() mp.commandv("cycle", "pause") end)
 -- exactly 10 s, as on the Mac (mpv's own arrow seeks jump to keyframes, which can be far apart)
 bind({ "RIGHT" }, "forward", function() mp.commandv("seek", "10", "relative+exact") end, true)
 bind({ "LEFT" }, "back", function() mp.commandv("seek", "-10", "relative+exact") end, true)
-bind({ "UP" }, "up", function()
-    if panel_open then sel = math.max(1, sel - 1); render() else step_track(-1) end
-end, true)
-bind({ "DOWN" }, "down", function()
-    if panel_open then sel = math.min(#tracks, sel + 1); render() else step_track(1) end
-end, true)
+-- moves the panel's selection (among the search matches while searching)
+local function step_sel(delta)
+    if view == "playlists" then list_sel = math.max(1, math.min(#lists, list_sel + delta)); render(); return end
+    local list, pos = shown(), 0
+    for k, i in ipairs(list) do if i == sel then pos = k end end
+    pos = math.max(1, math.min(#list, pos + delta))
+    if list[pos] then sel = list[pos] end
+    render()
+end
+bind({ "UP" }, "up", function() if panel_open then step_sel(-1) else step_track(-1) end end, true)
+bind({ "DOWN" }, "down", function() if panel_open then step_sel(1) else step_track(1) end end, true)
 bind({ "Ctrl+LEFT", "Meta+LEFT" }, "prev-track", function() step_track(-1) end)
 bind({ "Ctrl+RIGHT", "Meta+RIGHT" }, "next-track", function() step_track(1) end)
 bind({ "Ctrl+UP", "Meta+UP" }, "prev-playlist", function() switch_playlist(-1) end)
 bind({ "Ctrl+DOWN", "Meta+DOWN" }, "next-playlist", function() switch_playlist(1) end)
-bind({ "Shift+UP" }, "move-up", function() if panel_open then move_selected(-1) end end, true)
-bind({ "Shift+DOWN" }, "move-down", function() if panel_open then move_selected(1) end end, true)
-bind({ "ENTER", "KP_ENTER" }, "enter", function() if panel_open then play_track(tracks[sel]) end end)
-bind({ "DEL", "BS" }, "remove", function() if panel_open then remove_selected() end end)
-bind({ "F2" }, "rename", function() if panel_open then rename_selected() end end)
+local function in_lists() return panel_open and view == "playlists" end
+bind({ "Shift+UP" }, "move-up", function() if in_lists() then move_list(-1) elseif panel_open then move_selected(-1) end end, true)
+bind({ "Shift+DOWN" }, "move-down", function() if in_lists() then move_list(1) elseif panel_open then move_selected(1) end end, true)
+bind({ "ENTER", "KP_ENTER" }, "enter", function()
+    if in_lists() then open_list(lists[list_sel]) elseif panel_open then play_track(tracks[sel]) end
+end)
+bind({ "DEL", "BS" }, "remove", function() if in_lists() then delete_list() elseif panel_open then remove_selected() end end)
+bind({ "Ctrl+DEL", "Meta+DEL", "Ctrl+BS", "Meta+BS" }, "clear", clear_list)
+bind({ "F2" }, "rename", function() if in_lists() then rename_list() elseif panel_open then rename_selected() end end)
+bind({ "Shift+TAB" }, "playlists", function()
+    if not panel_open then set_panel(true) end
+    show_view(view == "tracks" and "playlists" or "tracks")
+end)
+bind({ "k", "K" }, "skip", toggle_skip)
+bind({ "Ctrl+Alt+UP", "Meta+Alt+UP" }, "louder", function() change_level(1) end, true)
+bind({ "Ctrl+Alt+DOWN", "Meta+Alt+DOWN" }, "quieter", function() change_level(-1) end, true)
+bind({ "Ctrl+Alt+0", "Meta+Alt+0" }, "level-reset", function() change_level(nil) end)
+bind({ "Ctrl+f", "Meta+f" }, "search", search)
+bind({ "Ctrl+S", "Meta+S" }, "sort", choose_sort)
+bind({ "Ctrl+z", "Meta+z" }, "undo", undo)
+bind({ "Ctrl+s", "Meta+s" }, "keep", keep_tracks)
+bind({ "Ctrl+e", "Meta+e" }, "export", export_list)
+bind({ "Ctrl+O", "Meta+O" }, "open-location", open_location)
+bind({ "Ctrl+o", "Meta+o" }, "choose-files", choose_files)
+bind({ ",", }, "frame-back", function() mp.commandv("frame-back-step") end, true)
+bind({ "." }, "frame-forward", function() mp.commandv("frame-step") end, true)
+bind({ "Ctrl+t", "Meta+t" }, "on-top", function()
+    mp.commandv("cycle", "ontop"); osd(mp.get_property_bool("ontop") and "Always on top" or "Not on top")
+end)
+bind({ "Ctrl+0", "Meta+0" }, "actual-size", function() mp.set_property_number("window-scale", 1) end)
 bind({ "Shift+F2" }, "rename-playlist", rename_playlist)
 bind({ "Ctrl+n", "Meta+n" }, "new-playlist", new_playlist)
 bind({ "TAB", "Ctrl+p", "Meta+p" }, "panel", function() set_panel(not panel_open) end)
 bind({ "ESC" }, "escape", function()
-    if panel_open then set_panel(false)
+    if in_lists() then show_view("tracks")
+    elseif panel_open then set_panel(false)
     elseif mp.get_property_bool("fullscreen") then mp.set_property_bool("fullscreen", false) end
 end)
 bind({ "l", "L" }, "loop", toggle_loop)
@@ -538,7 +951,9 @@ bind({ "v", "V" }, "subtitles", toggle_subtitles)
 bind({ "Ctrl+v", "Meta+v" }, "paste", function() add_text(clipboard(), panel_open and row_at() or nil) end)
 -- the wheel: volume (Shift: seek), or scrolls the panel under the pointer — as on the Mac
 local function wheel(delta)
-    if panel_open and row_at() then
+    if panel_open and view == "playlists" then
+        step_sel(-delta)
+    elseif panel_open and row_at() then
         top = math.max(1, top - delta * 3); sel = math.max(top, math.min(sel, top + visible_rows(layout()) - 1)); render()
     else
         mp.commandv("add", "volume", tostring(delta * 5)); osd(string.format("Volume %d%%", mp.get_property_number("volume", 0)))
@@ -559,11 +974,14 @@ if type(session) ~= "table" then
     return
 end
 load_list(session.playlist, session.tracks, (session.start or 0) + 1, session.startTime, session.paused)
+if session.volume then mp.set_property_number("volume", session.volume) end
+if session.shuffle and session.playlist then shuffled = true; mp.commandv("playlist-shuffle") end
+mp.observe_property("volume", "number", function(_, v) if v and v ~= session.volume then save_settings() end end)
 
 -- For reel-mpv's tests: script-message reel-state prints the playlist as Reel sees it.
 mp.register_script_message("reel-state", function()
     local names = {}
     for i, t in ipairs(tracks) do names[#names + 1] = (t == current and "*" or "") .. t.title end
     print("REEL-STATE playlist=" .. (playlist and playlist.name or "-") .. " tracks=" .. table.concat(names, " | ")
-        .. " shuffled=" .. tostring(shuffled) .. " panel=" .. tostring(panel_open))
+        .. " shuffled=" .. tostring(shuffled) .. " panel=" .. tostring(panel_open) .. " view=" .. view .. " shown=" .. #shown())
 end)

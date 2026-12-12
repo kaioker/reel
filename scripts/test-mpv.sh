@@ -106,6 +106,47 @@ start
 check "and reopens there" "$(ctl '["get_property","media-title"]' '["get_property","time-pos"]' | tr '\n' ' ' | sed -E 's/ ([0-9]+)\.[0-9]+ / \1 /')" "long 300 "
 ctl '["keypress","q"]' >/dev/null 2>&1; sleep 1
 
+print -P "\n%BPlaylist tools%b"
+# types text into mpv's prompt (mp.input), a key at a time
+typekeys() { local a=(); for ((i = 1; i <= ${#1}; i++)); do c=${1[i]}; [[ $c == " " ]] && c=SPACE; a+=("[\"keypress\",\"$c\"]"); done; ctl "${a[@]}" >/dev/null; }
+count() { ctl '["get_property","playlist-count"]'; }
+start
+ctl '["keypress","TAB"]' '["keypress","UP"]' '["keypress","UP"]' '["keypress","k"]' sleep:0.8 >/dev/null
+check "K skips the selected track, and it's saved" "$("$B" --json playlist "$P" | json 'd["tracks"][0]["skip"]') $(count)" "True 4"
+ctl '["keypress","k"]' sleep:0.8 >/dev/null
+check "K again plays it in turn again" "$("$B" --json playlist "$P" | json 'd["tracks"][0]["skip"]') $(count)" "False 5"
+ctl '["keypress","ESC"]' '["keypress","Ctrl+Alt+UP"]' '["keypress","Ctrl+Alt+UP"]' sleep:0.8 >/dev/null
+check "Ctrl+Alt+↑ turns this track up, and it's saved" "$("$B" --json playlist "$P" | json 'd["tracks"][2]["level"]') $(ctl '["get_property","af"]' | json 'd[0]["params"]["graph"]')" "2 volume=2.00dB"
+ctl '["keypress","Ctrl+Alt+0"]' sleep:0.8 >/dev/null
+check "Ctrl+Alt+0 puts it back" "$("$B" --json playlist "$P" | json 'd["tracks"][2]["level"]') $(ctl '["get_property","af"]')" "0 []"
+ctl '["keypress","TAB"]' '["keypress","UP"]' '["keypress","UP"]' '["keypress","DEL"]' sleep:0.8 >/dev/null
+check "(removed one)" "$(titles)" "charlie | long | bravo | alpha"
+ctl '["keypress","Ctrl+z"]' sleep:1 >/dev/null
+check "Ctrl+Z brings it back, still playing" "$(titles) $(count) $(ctl '["get_property","media-title"]')" "Alpha | charlie | long | bravo | alpha 5 long"
+ctl '["keypress","Ctrl+S"]' sleep:0.5 '["keypress","ENTER"]' sleep:1 >/dev/null
+check "Ctrl+Shift+S sorts (by title)" "$(titles | tr 'A-Z' 'a-z') $(count) $(ctl '["get_property","media-title"]')" "alpha | alpha | bravo | charlie | long 5 long"
+ctl '["keypress","Ctrl+z"]' sleep:1 >/dev/null
+check "and Ctrl+Z undoes the sort" "$(titles)" "Alpha | charlie | long | bravo | alpha"
+ctl '["keypress","Ctrl+f"]' sleep:0.4 >/dev/null; typekeys "char"; sleep 0.3
+check "Ctrl+F shows only matches" "$(state | sed 's/.*panel=//')" "true view=tracks shown=1"
+ctl '["keypress","ENTER"]' sleep:1 >/dev/null
+check "Return plays the first match" "$(ctl '["get_property","media-title"]')" "charlie"
+ctl '["keypress","Shift+TAB"]' sleep:0.5 >/dev/null
+check "Shift+Tab shows your playlists" "$(state | sed 's/.*view=//; s/ shown.*//')" "playlists"
+ctl '["keypress","DOWN"]' '["keypress","ENTER"]' sleep:1.2 >/dev/null
+check "Return opens one" "$(state | sed 's/ tracks=.*//; s/.*playlist=/playlist=/') $(state | sed 's/.*view=//; s/ shown.*//')" "playlist=Second tracks"
+ctl '["keypress","Ctrl+O"]' sleep:0.4 >/dev/null; typekeys "$W/clips/alpha.mp4"; ctl '["keypress","ENTER"]' sleep:1.5 >/dev/null
+check "Ctrl+Shift+O opens a typed link or path, into the playlist" "$("$B" --json playlist "$(state >/dev/null; "$B" --json playlists | json '[p["id"] for p in d["playlists"] if p["name"] == "Second"][0]')" | json '[t["title"] for t in d["tracks"]]')" "['alpha']"
+ctl '["set_property","volume",55]' '["keypress","s"]' sleep:1.6 >/dev/null
+check "volume and shuffle remembered" "$(json 'd["volume"], d["shuffle"]' < "$W/state.json")" "55 True"
+ctl '["keypress","q"]' >/dev/null 2>&1; sleep 1
+start
+check "and back as you left them" "$(ctl '["get_property","volume"]') $(state | sed 's/.*shuffled=//; s/ panel.*//')" "55.0 true"
+ctl '["keypress","s"]' '["set_property","volume",100]' sleep:1.6 '["keypress","q"]' >/dev/null 2>&1; sleep 1
+"$B" --json edit "{\"op\":\"export\",\"path\":\"$W/shared\",\"playlist\":\"$P\"}" >/dev/null
+check "export writes a .reel to share" "$(json 'd["name"], len(d["tracks"]), "id" in d' < "$W/shared.reel")" "Playlist 1 5 False"
+check "export suggests a free name" "$("$B" --json edit '{"op":"export-path","name":"a/b"}' | json 'd["path"].endswith("a-b.reel")')" "True"
+
 print -P "\n%BOpened on their own%b"
 before=$(md5 -q "$W/lib/Playlist 1.reel")
 start "$W/clips/bravo.mp4" "$W/clips/charlie.mp4"
@@ -115,6 +156,11 @@ check "play through once, pasting adds to this run only" "$(ctl '["get_property"
 playlist=- tracks=*bravo | charlie | alpha"
 ctl '["keypress","q"]' >/dev/null 2>&1; sleep 1
 check "your playlists untouched" "$(md5 -q "$W/lib/Playlist 1.reel")" "$before"
+start "$W/clips/bravo.mp4" "$W/clips/charlie.mp4"
+ctl '["keypress","Ctrl+s"]' sleep:0.4 >/dev/null; typekeys "Kept"; ctl '["keypress","ENTER"]' sleep:1.2 >/dev/null
+check "Ctrl+S keeps them as a playlist" "$(state | sed 's/ shuffled=.*//') $(ctl '["get_property","loop-playlist"]')" "playlist=Kept tracks=*bravo | charlie inf"
+check "(saved with your playlists)" "$("$B" --json playlists | json '[(p["name"], p["count"]) for p in d["playlists"] if p["name"] == "Kept"]')" "[('Kept', 2)]"
+ctl '["keypress","q"]' >/dev/null 2>&1; sleep 1
 
 echo
 [[ $FAILS == 0 ]] && print -P "%F{green}all reel-mpv checks pass%f" || { print -P "%F{red}$FAILS failed%f (mpv's log: $W/mpv.log)"; exit 1; }

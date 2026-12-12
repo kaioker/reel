@@ -118,3 +118,9 @@ the mpv installed on the system. The exact versions are pinned, with SHA-256 che
 - License: The Unlicense (public domain). The standalone builds include Python and other components under
   their own licenses, listed in yt-dlp's `THIRD_PARTY_LICENSES.txt`.
 - If you have your own yt-dlp installed, `reel-mpv` uses that instead (people who install it keep it up to date).
+
+## Vulkan loader (Windows)
+- `mpv\vulkan-1.dll` from LunarG's Vulkan Runtime 1.4.363.0 (https://vulkan.lunarg.com), the Khronos Vulkan
+  loader (https://github.com/KhronosGroup/Vulkan-Loader). Graphics drivers normally install it; it's included
+  so mpv also starts on a PC without one.
+- License: Apache License 2.0 (and MIT for some parts); the full text is in `licenses\VulkanRT-License.txt`.

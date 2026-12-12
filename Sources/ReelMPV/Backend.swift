@@ -21,6 +21,8 @@ enum Backend {
         var level: Double
         var loop: Bool
         var skip: Bool
+        /// The file is there (or it's a link): with `skip` off, it plays in turn.
+        var available: Bool
         var playable: Bool
         var live: Bool
         var duration: Double?
@@ -42,6 +44,7 @@ enum Backend {
             level = t.level
             loop = t.loop
             skip = t.isSkipped
+            available = t.isAvailable
             playable = t.isPlayableInSequence
             live = t.isLive
             duration = t.duration
@@ -122,6 +125,9 @@ enum Backend {
         case "clipboard":
             reply(["text": clipboardText() ?? ""])
 
+        case "choose-files":
+            reply(["text": chooseFiles()])
+
         default:
             refuse("unknown command \(command)")
         }
@@ -193,6 +199,7 @@ enum Backend {
         guard let id = playlist, let p = Library.shared.playlist(id), !p.isUnsaved, !found.isEmpty else {
             return Added(tracks: found.map { TrackInfo($0, state: state) }, saved: false)
         }
+        snapshot(id, "Add")
         Library.shared.mutate(id) { p in
             let at = index < 0 ? p.tracks.count : min(index, p.tracks.count)
             p.tracks.insert(contentsOf: found, at: at)
@@ -243,6 +250,9 @@ enum Backend {
         var level: Double?
         var to: Int?
         var name: String?
+        var path: String?
+        var tracks: [LooseTrack]?
+        var volume: Double?
     }
 
     static func edit(_ e: Edit) -> Never {
@@ -252,28 +262,34 @@ enum Backend {
         func done() -> Never { lib.saveNow(); reply(OK()) }
         switch e.op {
         case "loop":
+            snapshot(pid, "Loop")
             guard let tid, let v = e.value else { refuse("loop needs a track and a value") }
             lib.mutateTrack(tid) { $0.loop = v }
             done()
         case "skip":
+            snapshot(pid, "Skip")
             guard let tid, let v = e.value else { refuse("skip needs a track and a value") }
             lib.mutateTrack(tid) { $0.skip = v ? true : nil }
             done()
         case "level":
+            snapshot(pid, "Track volume")
             guard let tid, let l = e.level else { refuse("level needs a track and a level") }
             lib.mutateTrack(tid) { let c = TrackLevel.clamp(l); $0.levelDB = c == 0 ? nil : c }
             done()
         case "rename-track":
+            snapshot(pid, "Rename")
             guard let tid, let n = e.name else { refuse("rename-track needs a track and a name") }
             let name = n.trimmingCharacters(in: .whitespacesAndNewlines)
             lib.mutateTrack(tid) { $0.customName = name.isEmpty ? nil : name }
             done()
         case "remove":
             guard let pid, let tid else { refuse("remove needs a playlist and a track") }
+            snapshot(pid, "Remove")
             lib.mutate(pid) { $0.tracks.removeAll { $0.id == tid } }
             done()
         case "move":
             guard let pid, let tid, let to = e.to else { refuse("move needs a playlist, a track and a position") }
+            snapshot(pid, "Move")
             lib.mutate(pid) { p in
                 guard let from = p.tracks.firstIndex(where: { $0.id == tid }) else { return }
                 let t = p.tracks.remove(at: from)
@@ -289,14 +305,16 @@ enum Backend {
             guard let pid, let n = e.name?.trimmingCharacters(in: .whitespacesAndNewlines), !n.isEmpty else {
                 refuse("rename-playlist needs a playlist and a name")
             }
+            snapshot(pid, "Rename playlist")
             lib.mutate(pid) { $0.name = n }
             done()
         case "delete-playlist":
             guard let pid else { refuse("delete-playlist needs a playlist") }
+            snapshot(pid, "Delete playlist")
             lib.removePlaylist(pid)
             done()
         default:
-            refuse("unknown edit \(e.op)")
+            moreEdits(e)
         }
     }
 
@@ -310,7 +328,10 @@ enum Backend {
         #elseif os(macOS)
         candidates = [("pbpaste", [])]
         #else
-        candidates = [("wl-paste", ["--no-newline"]), ("xclip", ["-selection", "clipboard", "-o"]), ("xsel", ["--clipboard", "--output"])]
+        // KDE's clipboard keeper last: KDE systems often have none of the others
+        let klipper = ["org.kde.klipper", "/klipper", "org.kde.klipper.klipper.getClipboardContents"]
+        candidates = [("wl-paste", ["--no-newline"]), ("xclip", ["-selection", "clipboard", "-o"]), ("xsel", ["--clipboard", "--output"]),
+                      ("qdbus6", klipper), ("qdbus", klipper)]
         #endif
         for (name, args) in candidates {
             guard let exe = findExecutable(name) else { continue }

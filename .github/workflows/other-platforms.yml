@@ -37,6 +37,10 @@ env:
   YTDLP_LINUX_X86_64_SHA256: babeaad74de6d6457ea026b3934fff8de57e0d65a353d93895957af07c427046
   YTDLP_LINUX_AARCH64_SHA256: 08f4e51c5b8ed97db1a9ee4b0a30d4865472223f8ebb8684dc343f726e2cac31
   YTDLP_WINDOWS_SHA256: ac8abef21e2c2a6a341cff7969b05497aad40390b22beb5ab1bd1cdcf8792df5
+  # the Vulkan loader (vulkan-1.dll), which mpv.exe needs to start at all: graphics drivers install it, but a PC
+  # without one (a virtual machine, Microsoft's basic display driver) doesn't have it. LunarG's official build.
+  VULKAN_RT_URL: https://sdk.lunarg.com/sdk/download/1.4.363.0/windows/VulkanRT-X64-1.4.363.0-Components.zip
+  VULKAN_RT_SHA256: a25a927aa8b9f0371048f1861cf88ac3b9bc9b1fb332c42d897c8ab32695769a
   # the AppImage runtime (the small program at the front of an AppImage that opens the files inside it)
   APPIMAGE_RUNTIME_URL: https://github.com/AppImage/type2-runtime/releases/download/20251108
   APPIMAGE_RUNTIME_X86_64_SHA256: 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
@@ -207,10 +211,27 @@ jobs:
           Copy-Item mpv-unpacked\mpv.exe, mpv-unpacked\mpv.com, mpv-unpacked\d3dcompiler_43.dll pkg\mpv\
           Copy-Item mpv-unpacked\mpv pkg\mpv\mpv -Recurse
           Fetch pkg\mpv\yt-dlp.exe "$env:YTDLP_URL/yt-dlp.exe" $env:YTDLP_WINDOWS_SHA256
+          Fetch vulkan.zip $env:VULKAN_RT_URL $env:VULKAN_RT_SHA256
+          Expand-Archive vulkan.zip -DestinationPath vulkan-unpacked
+          $vk = Get-ChildItem vulkan-unpacked -Recurse -Filter vulkan-1.dll | Where-Object { $_.Directory.Name -eq 'x64' }
+          Copy-Item $vk.FullName pkg\mpv\
+          Copy-Item (Get-ChildItem vulkan-unpacked -Recurse -Filter VulkanRT-License.txt).FullName pkg\licenses\
       - name: Test and zip
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          # Every DLL mpv.exe loads must be in its folder or come with every Windows 10: this machine has graphics
+          # drivers (and so vulkan-1.dll), so running mpv here can't show that it starts on a PC without them.
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -find "VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe" | Select-Object -First 1
+          $inBox = 'advapi32 avicap32 avrt bcrypt bcryptprimitives comctl32 comdlg32 crypt32 d2d1 d3d11 d3d9 dbghelp dwmapi dwrite dxgi gdi32 imm32 iphlpapi kernel32 mf mfplat normaliz ntdll ole32 oleaut32 opengl32 powrprof rpcrt4 secur32 setupapi shcore shell32 shlwapi user32 userenv uxtheme version winmm wldap32 ws2_32'.Split(' ')
+          foreach ($exe in 'mpv.exe', 'd3dcompiler_43.dll') {
+            $deps = & $vs /nologo /dependents "pkg\mpv\$exe" | Where-Object { $_ -match '^\s+\S+\.dll\s*$' } | ForEach-Object { $_.Trim() }
+            foreach ($d in $deps) {
+              $name = [IO.Path]::GetFileNameWithoutExtension($d).ToLower()
+              if ($name -like 'api-ms-win-*' -or $inBox -contains $name -or (Test-Path "pkg\mpv\$d")) { continue }
+              throw "$exe needs $d, which isn't in the download and doesn't come with Windows"
+            }
+          }
           # mpv.com, not mpv.exe: mpv.exe is a windowed program, which PowerShell neither waits for nor gets an exit
           # code from (and "exit $LASTEXITCODE" with none quietly ends the step as a success)
           .\pkg\mpv\mpv.com --no-config --vo=null --ao=null --frames=1 --msg-level=all=warn docs\icon-256.png

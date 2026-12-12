@@ -20,6 +20,16 @@ struct State: Codable {
     var lastPlaylist: UUID?
     /// A long video's spot, by its source (so the same video in any playlist): [seconds, when it was saved].
     var positions: [String: [Double]] = [:]
+    /// mpv's volume and whether shuffle was on, as you left them.
+    var volume: Double?
+    var shuffle: Bool?
+    /// The last changes to playlists, newest last, for undo (see Editing.swift). Optional in the file, so state
+    /// saved before undo existed still reads.
+    private var undoSteps: [Backend.UndoStep]?
+    var undo: [Backend.UndoStep] {
+        get { undoSteps ?? [] }
+        set { undoSteps = newValue.isEmpty ? nil : newValue }
+    }
 
     /// The Mac app's rule: videos at least this long remember where you stopped (30 s in and 30 s from the end).
     static let resumeMinDuration: Double = 10 * 60
