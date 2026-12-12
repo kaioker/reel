@@ -138,11 +138,22 @@ extension Backend {
             } catch { refuse("couldn't save \(nativePath(url)): \(error.localizedDescription)") }
             reply(["path": nativePath(url)])
 
+        case "crop":
+            // the black bars found while a track played, kept with it for next time (none: forget them)
+            guard let tid = e.track.flatMap(UUID.init(uuidString:)) else { refuse("crop needs a track") }
+            lib.mutateTrack(tid) { t in
+                t.cropRect = e.crop.flatMap { $0.count == 4 ? CGRect(x: $0[0], y: $0[1], width: $0[2], height: $0[3]) : nil }
+            }
+            lib.saveNow()
+            reply(OK())
+
         case "settings":
-            // what's remembered between runs that isn't a playlist's: volume and shuffle
+            // what's remembered between runs that isn't a playlist's: volume, shuffle, cutting black bars
             var state = State.load()
             if let v = e.volume { state.volume = max(0, min(130, v)) }
             if let s = e.value { state.shuffle = s }
+            if let b = e.name { state.cutBars = b == "on" }
+            if let h = e.hover { state.hoverKeys = h }
             state.save()
             reply(OK())
 

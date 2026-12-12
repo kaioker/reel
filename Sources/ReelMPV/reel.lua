@@ -24,16 +24,19 @@ local function backend(args, done)
     local cmd = { name = "subprocess", args = { EXE, "--json", unpack(args) }, capture_stdout = true,
                   capture_stderr = true, playback_only = false }
     local function answer(res)
+        local v = res and utils.parse_json(res.stdout or "")
+        if type(v) == "table" and v.error then msg.warn("reel-mpv " .. args[1] .. ": " .. v.error); return nil, v.error end
         if not res or res.status ~= 0 then
             msg.warn("reel-mpv " .. args[1] .. " failed: " .. tostring(res and (res.stderr ~= "" and res.stderr or res.error_string)))
             return nil
         end
-        local v = utils.parse_json(res.stdout or "")
-        if type(v) == "table" and v.error then msg.warn("reel-mpv " .. args[1] .. ": " .. v.error); return nil end
         return v
     end
     if done then
-        mp.command_native_async(cmd, function(ok, res) done(ok and answer(res) or nil) end)
+        -- done(answer) — or done(nil, why) when reel-mpv said why it couldn't
+        mp.command_native_async(cmd, function(ok, res)
+            if ok then done(answer(res)) else done(nil) end
+        end)
     else
         return answer(mp.command_native(cmd))
     end
@@ -42,6 +45,7 @@ end
 -- MARK: What's playing
 
 local playlist = nil      -- { id, name } — or nil for things opened on their own (played through once, not kept)
+local update = nil        -- a newer Reel: { tag, kind ("install", "install-windows" or "page"), page }
 local tracks = {}         -- every track of it, in order (skipped ones too); a track's `entry` is its id in mpv's list
 local entry_track = {}    -- mpv playlist entry id → track
 local current = nil       -- the track playing
@@ -274,7 +278,7 @@ end)
 
 -- MARK: Commands
 
-local function osd(text) mp.osd_message(text, 1.5) end
+local function osd(text, secs) mp.osd_message(text, secs or 1.5) end
 
 local function play_track(t)
     if not t then return end
@@ -307,8 +311,18 @@ local function switch_playlist(delta)
     osd("“" .. c.name .. "”")
 end
 
+--- Saves a change in the background. One at a time, in order: two quick presses each start reel-mpv, and the
+--- second could otherwise finish first and leave the older value saved.
+local edits, editing = {}, false
+local function next_edit()
+    local t = table.remove(edits, 1)
+    if not t then editing = false; return end
+    editing = true
+    backend({ "edit", utils.format_json(t) }, next_edit)
+end
 local function edit(t)
-    backend({ "edit", utils.format_json(t) }, function() end)
+    edits[#edits + 1] = t
+    if not editing then next_edit() end
 end
 
 local function toggle_loop()
@@ -821,8 +835,8 @@ render = function()
             local room = L.pw - 2 * pad - fs * 1.5 - (#tags > 0 and (#tagtext + 2) * fs * 0.5 or 0)
             out[#out + 1] = text(L.x + pad, title_y(r), mark .. esc(fit(t.title, room, fs)) .. suffix, fs, color, extra)
         end
-        hint = playlist and "Enter play · K skip · Del remove · Shift+↑↓ move · F2 rename · Ctrl+F search · Ctrl+Shift+S sort · Ctrl+Z undo · Shift+Tab playlists"
-            or "Enter play · Del remove · Ctrl+S keep as a playlist · Ctrl+F search · Shift+Tab playlists"
+        hint = (update and ("Ctrl+U update to " .. update.tag .. " · ") or "") .. (playlist and "Enter play · K skip · Del remove · Shift+↑↓ move · F2 rename · Ctrl+F search · Ctrl+Shift+S sort · Ctrl+Z undo · Shift+Tab playlists"
+            or "Enter play · Del remove · Ctrl+S keep as a playlist · Ctrl+F search · Shift+Tab playlists")
     end
     out[#out + 1] = text(L.x + pad, L.h - L.foot + math.floor(L.foot * 0.2), esc(fit(hint, L.pw - 2 * pad, fs * 0.7)), math.floor(fs * 0.7), "909090")
     overlay.data = table.concat(out, "\n")
@@ -964,6 +978,273 @@ bind({ "WHEEL_DOWN" }, "wheel-down", function() wheel(-1) end, true)
 bind({ "Shift+WHEEL_UP" }, "seek-wheel-up", function() mp.commandv("seek", "5") end, true)
 bind({ "Shift+WHEEL_DOWN" }, "seek-wheel-down", function() mp.commandv("seek", "-5") end, true)
 
+-- the on-screen controls' menu button and title (see mpvArguments in main.swift)
+mp.register_script_message("panel", function() set_panel(not panel_open) end)
+
+-- Files opened while Reel is already open (Windows: "Open with", or several files opened at once, which Explorer
+-- starts one Reel for each of; the later ones hand theirs over here): they play on their own, as on the Mac.
+-- Ones arriving close together are gathered into one list.
+local opening, open_timer = {}, nil
+mp.register_script_message("open", function(json)
+    for _, path in ipairs(utils.parse_json(json or "") or {}) do opening[#opening + 1] = path end
+    if open_timer then open_timer:kill() end
+    open_timer = mp.add_timeout(0.4, function()
+        local text = table.concat(opening, "\n")
+        opening = {}
+        mp.osd_message("Opening…", 30)
+        backend({ "add", "-", "-1", text }, function(r)
+            if not r or not r.tracks or #r.tracks == 0 then mp.osd_message("Nothing Reel can play there", 3); return end
+            record(true)
+            load_list(nil, r.tracks, 1, nil, false)
+            mp.osd_message("", 0)
+        end)
+    end)
+end)
+
+-- MARK: Right-drag: ← → seeks (the whole window is the bar), ↑ ↓ volume — as on the Mac
+
+local function clock(t)
+    t = math.floor(t + 0.5)
+    local h, m, sec = math.floor(t / 3600), math.floor(t % 3600 / 60), t % 60
+    return h > 0 and string.format("%d:%02d:%02d", h, m, sec) or string.format("%d:%02d", m, sec)
+end
+
+local drag = nil
+local function drag_spot(m)
+    local d = mp.get_property_native("osd-dimensions") or {}
+    return math.max(0, math.min(1, m.x / math.max(1, d.w or 1)))
+end
+local function drag_move(_, m)
+    if not drag or not m then return end
+    local dx, dy = m.x - drag.x, m.y - drag.y
+    if not drag.axis then
+        -- whichever way it moves first decides what this drag does
+        if math.abs(dx) > 8 then drag.axis = "seek" elseif math.abs(dy) > 8 then drag.axis = "volume" else return end
+    end
+    if drag.axis == "seek" then
+        local d = mp.get_property_number("duration")
+        if not d or d <= 0 or mp.get_property_bool("seekable") == false then return end
+        local f = drag_spot(m)
+        drag.to = f
+        mp.commandv("seek", tostring(f * 100), "absolute-percent+keyframes")     -- keyframes: quick while moving
+        mp.osd_message(clock(f * d) .. " / " .. clock(d), 1)
+    else
+        local v = math.floor(math.max(0, math.min(130, drag.volume - dy / 2)) + 0.5)    -- 2 px a step
+        mp.set_property_number("volume", v)
+        mp.osd_message(string.format("Volume %d%%", v), 1)
+    end
+end
+mp.add_forced_key_binding("MBTN_RIGHT", "reel-right-drag", function(e)
+    if e.event == "down" then
+        local m = mp.get_property_native("mouse-pos")
+        if not m then return end
+        drag = { x = m.x, y = m.y, volume = mp.get_property_number("volume", 100) }
+        mp.observe_property("mouse-pos", "native", drag_move)
+    elseif e.event == "up" then
+        mp.unobserve_property(drag_move)
+        -- land exactly where you let go
+        if drag and drag.to then mp.commandv("seek", tostring(drag.to * 100), "absolute-percent+exact") end
+        drag = nil
+    end
+end, { complex = true })
+
+-- MARK: Black bars (Ctrl+Shift+B, on by default), as on the Mac
+-- mpv's cropdetect filter reports where each frame is lit; the same rules as ReelCore's LetterboxTracker decide
+-- what to cut (Sources/ReelCore/Letterbox.swift): the area lit over the last while, once it has held still for a
+-- moment; picture turning up in a bar shows at once. (cropdetect can't tell a bar's straight edge from a dark
+-- scene's soft one, so this cuts the lit area as it is; growing at once covers a dark opening.) The window keeps
+-- its area as it takes the picture's new shape.
+
+local bars_on = true
+local NEAR = 0.012
+local WHOLE = { x = 0, y = 0, w = 1, h = 1 }
+local function rect(x, y, w, h) return { x = x, y = y, w = w, h = h } end
+local function union(a, b)
+    local x0, y0 = math.min(a.x, b.x), math.min(a.y, b.y)
+    return rect(x0, y0, math.max(a.x + a.w, b.x + b.w) - x0, math.max(a.y + a.h, b.y + b.h) - y0)
+end
+local function outgrows(a, b)
+    return a.x < b.x - NEAR / 2 or a.y < b.y - NEAR / 2 or a.x + a.w > b.x + b.w + NEAR / 2 or a.y + a.h > b.y + b.h + NEAR / 2
+end
+local function same(a, b)
+    return math.abs(a.x - b.x) < NEAR / 2 and math.abs(a.y - b.y) < NEAR / 2
+        and math.abs(a.x + a.w - b.x - b.w) < NEAR / 2 and math.abs(a.y + a.h - b.y - b.h) < NEAR / 2
+end
+--- An area as a crop: sides near the frame's edge moved onto it; nil when there's too little to cut or it's a sliver.
+local function tidy(a)
+    local x0, y0, x1, y1 = a.x, a.y, a.x + a.w, a.y + a.h
+    if x0 <= NEAR then x0 = 0 end
+    if y0 <= NEAR then y0 = 0 end
+    if x1 >= 1 - NEAR then x1 = 1 end
+    if y1 >= 1 - NEAR then y1 = 1 end
+    local c = rect(x0, y0, x1 - x0, y1 - y0)
+    if c.w < 0.2 or c.h < 0.2 or (c.w > 0.98 and c.h > 0.98) then return nil end
+    return c
+end
+local function valid(c)
+    if type(c) ~= "table" or #c ~= 4 then return nil end
+    local r = rect(c[1], c[2], c[3], c[4])
+    if r.x < 0 or r.y < 0 or r.x + r.w > 1.0001 or r.y + r.h > 1.0001 or r.w < 0.2 or r.h < 0.2 or same(r, WHOLE) then return nil end
+    return r
+end
+
+local tracker = nil
+local function new_tracker(remembered)
+    tracker = { crop = valid(remembered) or WHOLE, recent = {}, steady_n = 0, steady_t = 0, last = nil, area = nil,
+                memory = 40, shown = nil, track = current }
+end
+
+--- One frame's lit area (nil: dark all over) at `time` seconds; returns the new crop when it changes.
+local function bars_add(box, time)
+    local k = tracker
+    if k.last and time > k.last and time - k.last < 3 then k.steady_t = k.steady_t + (time - k.last) end
+    k.last = time
+    if not box then return nil end
+    local grew = outgrows(box, k.crop)
+    if grew then k.memory = math.min(k.memory * 2, 1280) end
+    k.recent[#k.recent + 1] = box
+    while #k.recent > k.memory do table.remove(k.recent, 1) end
+    local now = k.recent[1]
+    for i = 2, #k.recent do now = union(now, k.recent[i]) end
+    if k.area and not outgrows(now, k.area) then k.steady_n = k.steady_n + 1 else k.steady_n, k.steady_t = 0, 0 end
+    k.area = now
+    local bars = tidy(now) or WHOLE
+    local new
+    if grew then new = tidy(union(k.crop, bars)) or WHOLE
+    elseif k.steady_n >= 6 and k.steady_t >= 1.5 then new = bars
+    else return nil end
+    if same(new, k.crop) then return nil end
+    k.crop = new
+    return new
+end
+
+local reshape_area = nil      -- the window's area before a crop changed, to keep once mpv reshapes it
+local function show_crop(c)
+    local w, h = mp.get_property_number("video-dec-params/w"), mp.get_property_number("video-dec-params/h")
+    if not w or not h then return false end
+    local d = mp.get_property_native("osd-dimensions") or {}
+    if d.w and d.h and not mp.get_property_bool("fullscreen") and not mp.get_property_bool("window-maximized") then
+        reshape_area = d.w * d.h
+    end
+    if same(c, WHOLE) then
+        mp.set_property("video-crop", "")
+    else
+        local function px(v, of) return math.floor(v * of + 0.5) end
+        mp.set_property("video-crop", string.format("%dx%d+%d+%d", px(c.w, w), px(c.h, h), px(c.x, w), px(c.y, h)))
+    end
+    tracker.shown = c
+    return true
+end
+
+-- the window takes the cut picture's shape with the same area, so a tiny player stays tiny
+mp.observe_property("video-out-params", "native", function(_, p)
+    if not reshape_area or not p or not p.dw or not p.dh or p.dw == 0 then return end
+    local scale = math.sqrt(reshape_area / (p.dw * p.dh))
+    reshape_area = nil
+    mp.set_property_number("window-scale", scale)
+end)
+
+local function sample_bars()
+    if not bars_on or not tracker or not current or tracker.track ~= current then return end
+    if tracker.shown ~= tracker.crop then show_crop(tracker.crop) end
+    local m = mp.get_property_native("vf-metadata/reelcrop")
+    local w, h = mp.get_property_number("video-dec-params/w"), mp.get_property_number("video-dec-params/h")
+    local time = mp.get_property_number("time-pos")
+    if type(m) ~= "table" or not w or not h or not time then return end
+    local x1, x2 = tonumber(m["lavfi.cropdetect.x1"]), tonumber(m["lavfi.cropdetect.x2"])
+    local y1, y2 = tonumber(m["lavfi.cropdetect.y1"]), tonumber(m["lavfi.cropdetect.y2"])
+    if not x1 or not x2 or not y1 or not y2 then return end
+    local box = (x2 > x1 and y2 > y1) and rect(x1 / w, y1 / h, (x2 - x1 + 1) / w, (y2 - y1 + 1) / h) or nil
+    local new = bars_add(box, time)
+    if new then
+        show_crop(new)
+        if playlist then
+            edit({ op = "crop", track = current.id, crop = (not same(new, WHOLE)) and { new.x, new.y, new.w, new.h } or nil })
+        end
+        current.crop = (not same(new, WHOLE)) and { new.x, new.y, new.w, new.h } or nil
+    end
+end
+-- a few looks a second to start with, then one a second (as the Mac app)
+local bars_timer
+bars_timer = mp.add_periodic_timer(0.25, function()
+    sample_bars()
+    local t = mp.get_property_number("time-pos", 0)
+    bars_timer.timeout = (t < 10) and 0.25 or 1
+end)
+
+mp.register_event("file-loaded", function()
+    if not bars_on then return end
+    new_tracker(current and current.crop)
+    if mp.get_property("video-crop", "") ~= "" then mp.set_property("video-crop", "") end
+end)
+
+local bars_filter = false
+local function set_bars(on, quiet)
+    bars_on = on
+    if bars_filter then mp.commandv("vf", "remove", "@reelcrop"); bars_filter = false end
+    if on then
+        mp.commandv("vf", "append", "@reelcrop:cropdetect=limit=0.094:round=2:reset=1")
+        bars_filter = true
+        new_tracker(current and current.crop)
+    else
+        tracker = nil
+        mp.set_property("video-crop", "")
+    end
+    if not quiet then
+        osd(on and "Cutting black bars" or "Showing black bars")
+        edit({ op = "settings", name = on and "on" or "off" })
+    end
+end
+bind({ "Ctrl+B", "Meta+B" }, "black-bars", function() set_bars(not bars_on) end)
+
+-- Windows: hover hotkeys (the launcher's keyboard hook, WindowsHotkeys.swift, reads the setting)
+local hover_on = true
+if mp.get_property("platform") == "windows" then
+    bind({ "Ctrl+h" }, "hover-keys", function()
+        hover_on = not hover_on
+        edit({ op = "settings", hover = hover_on })
+        mp.osd_message(hover_on and "Hover hotkeys on: Reel's keys work with the pointer over it, even while another app is active"
+            or "Hover hotkeys off", 3)
+    end)
+end
+
+-- MARK: Updates (Updater.swift): once a day Reel asks for a newer release; Ctrl+U installs it, or checks now
+
+local function announce_update()
+    osd(string.format("Reel %s is out · Ctrl+U to %s", update.tag, update.kind == "page" and "see it" or "update"), 6)
+    render()
+end
+
+local function update_now()
+    if not update then
+        mp.osd_message("Looking for a new Reel…", 15)
+        backend({ "update-check", "now" }, function(r)
+            if r and r.tag then update = r; announce_update()
+            elseif r and r.error then osd("Couldn't check for updates: " .. r.error, 4)
+            elseif r and r.current then osd("This is the latest Reel (" .. r.current .. ")", 3)
+            elseif r then osd("This Reel was built from source, so it doesn't update itself", 4)
+            else osd("Couldn't check for updates", 3) end
+        end)
+        return
+    end
+    if update.kind == "page" then
+        osd("Opening " .. update.tag .. "'s page…", 3)
+        backend({ "open-page", update.page }, function() end)
+        return
+    end
+    mp.osd_message("Downloading Reel " .. update.tag .. "…", 900)
+    backend({ "update-install" }, function(r, why)
+        if not r then osd("The update didn't install" .. (why and (": " .. why) or ""), 6); return end
+        record(true)
+        mp.osd_message("Reel " .. r.tag .. " is ready: opening again…", 5)
+        mp.add_timeout(1, function() mp.command("quit") end)
+    end)
+end
+bind({ "Ctrl+u", "Meta+u" }, "update", update_now)
+mp.add_timeout(6, function()
+    backend({ "update-check" }, function(r) if r and r.tag then update = r; announce_update() end end)
+end)
+
 -- MARK: Starting
 
 local f = io.open(SESSION_FILE, "r")
@@ -975,6 +1256,8 @@ if type(session) ~= "table" then
 end
 load_list(session.playlist, session.tracks, (session.start or 0) + 1, session.startTime, session.paused)
 if session.volume then mp.set_property_number("volume", session.volume) end
+set_bars(session.cutBars ~= false, true)
+hover_on = session.hoverKeys ~= false
 if session.shuffle and session.playlist then shuffled = true; mp.commandv("playlist-shuffle") end
 mp.observe_property("volume", "number", function(_, v) if v and v ~= session.volume then save_settings() end end)
 

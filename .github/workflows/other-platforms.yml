@@ -61,6 +61,10 @@ jobs:
       - name: Build
         run: |
           mkdir -p out
+          # a release's downloads know their version, so they can update themselves (other builds don't)
+          if [ "${{ github.event_name }}" = release ]; then
+            printf 'let reelVersion: String? = "%s"\n' "$(tr -d '[:space:]' < VERSION)" > Sources/ReelMPV/Version.swift
+          fi
           for arch in x86_64 aarch64; do
             swift build -c release --swift-sdk "$arch-swift-linux-musl" --product reel-mpv -Xswiftc -gnone -Xlinker -s
             bin=$(swift build -c release --swift-sdk "$arch-swift-linux-musl" --product reel-mpv --show-bin-path)
@@ -186,6 +190,10 @@ jobs:
       - name: Build
         shell: pwsh
         run: |
+          # a release's downloads know their version, so they can update themselves (other builds don't)
+          if ('${{ github.event_name }}' -eq 'release') {
+            "let reelVersion: String? = `"$((Get-Content VERSION -Raw).Trim())`"" | Set-Content Sources\ReelMPV\Version.swift
+          }
           swift build -c release --product reel-mpv
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $bin = (swift build -c release --product reel-mpv --show-bin-path).Trim()
@@ -244,7 +252,37 @@ jobs:
           $check
           if (-not ($check -match 'mpv\\mpv\.exe') -or -not ($check -match 'mpv\\yt-dlp\.exe')) { throw "reel-mpv didn't pick its own mpv and yt-dlp" }
           if (-not ($check -match 'mpv v\d') -or -not ($check -match '^\s+20\d\d\.\d\d\.\d\d')) { throw "the bundled mpv or yt-dlp didn't run" }
+          # Reel.exe: the same program marked as a windowed one, so starting it (Start menu, "Open with", a
+          # double-click) opens no console window; reel-mpv.exe stays the one for terminals
+          $editbin = Join-Path (Split-Path -Parent $vs) editbin.exe
+          Copy-Item pkg\reel-mpv.exe pkg\Reel.exe
+          & $editbin /nologo /SUBSYSTEM:WINDOWS pkg\Reel.exe
+          if ($LASTEXITCODE -ne 0) { throw "editbin failed ($LASTEXITCODE)" }
+          if (-not ((& $vs /nologo /headers pkg\Reel.exe) -match 'Windows GUI')) { throw "Reel.exe isn't a windowed program" }
           Compress-Archive -Path pkg\* -DestinationPath out\reel-mpv-windows-x86_64.zip
+
+          # the installer (Inno Setup: on the runner image, else from Chocolatey)
+          $iscc = (Get-Command iscc.exe -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null; $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          & $iscc /Qp "/DAppVersion=$((Get-Content VERSION -Raw).Trim())" packaging\reel.iss
+          if ($LASTEXITCODE -ne 0) { throw "the installer didn't build ($LASTEXITCODE)" }
+          # install it quietly as a user would, check what it put in place, then uninstall
+          $setup = Start-Process out\Reel-Setup-windows-x86_64.exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "the installer failed ($($setup.ExitCode))" }
+          $app = Join-Path $env:LOCALAPPDATA 'Programs\Reel'
+          $installed = & "$app\reel-mpv.exe" --check
+          if ($LASTEXITCODE -ne 0) { throw "the installed reel-mpv --check failed ($LASTEXITCODE)" }
+          $installed
+          if (-not (Test-Path "$app\Reel.exe")) { throw "the installer left out Reel.exe" }
+          if (-not (Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Filter 'Reel.lnk' -Recurse)) { throw "no Start menu entry" }
+          if ((Get-ItemProperty 'HKCU:\Software\Classes\.reel').'(default)' -ne 'Reel.Playlist') { throw ".reel isn't Reel's" }
+          if (-not (Get-ItemProperty 'HKCU:\Software\Classes\.mp4\OpenWithProgids' -Name 'Reel.Media' -ErrorAction SilentlyContinue)) { throw "Reel isn't in Open with for .mp4" }
+          $un = Start-Process "$app\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
+          if ($un.ExitCode -ne 0) { throw "the uninstaller failed ($($un.ExitCode))" }
+          Start-Sleep -Seconds 3
+          if (Test-Path "$app\Reel.exe") { throw "the uninstaller left Reel.exe behind" }
+          if (Test-Path 'HKCU:\Software\Classes\Reel.Playlist') { throw "the uninstaller left Reel.Playlist behind" }
           Get-ChildItem out
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:

@@ -18,6 +18,10 @@ let testingPluginFlags = FileManager.default.fileExists(atPath: cltTestingPlugin
 let package = Package(
     name: "Reel",
     platforms: [.macOS(.v13)],
+    dependencies: [
+        // Checking update signatures on Linux and Windows (the Mac uses Apple's CryptoKit, which this matches)
+        .package(url: "https://github.com/apple/swift-crypto.git", "3.0.0" ..< "6.0.0"),
+    ],
     targets: [
         .systemLibrary(name: "CFFmpeg", path: "Sources/CFFmpeg"),
         // What every version of Reel shares — playlists and the .reel format, links (YouTube, X, Bilibili, streams,
@@ -39,7 +43,9 @@ let package = Package(
         ),
         // Reel for Linux and Windows, first version: ReelCore with mpv doing the playing (see Sources/ReelMPV).
         // reel.lua, the script that runs inside mpv, is built into the program (no files to keep beside it).
-        .executableTarget(name: "reel-mpv", dependencies: ["ReelCore"], path: "Sources/ReelMPV",
+        .executableTarget(name: "reel-mpv",
+                          dependencies: ["ReelCore", .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux, .windows]))],
+                          path: "Sources/ReelMPV",
                           resources: [.embedInCode("reel.lua")], swiftSettings: testing),
         // Unit tests for the pure logic (scripts/test.sh also runs the app's built-in scenarios)
         .testTarget(

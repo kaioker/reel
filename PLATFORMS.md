@@ -73,7 +73,8 @@ from Homebrew and uses its own test playlists.
 | --- | --- | --- | --- |
 | Mac | `release.sh`, on the Mac | "ship it" | `Reel.zip` plus its two signatures |
 | Linux | GitHub Actions (`.github/workflows/other-platforms.yml`) | when `release.sh` publishes the release | `Reel-linux-x86_64.AppImage`, `Reel-linux-aarch64.AppImage`, `reel-mpv-linux-x86_64.tar.gz`, `reel-mpv-linux-aarch64.tar.gz` |
-| Windows | the same workflow | the same | `reel-mpv-windows-x86_64.zip` |
+| Windows | the same workflow | the same | `Reel-Setup-windows-x86_64.exe` (installer), `reel-mpv-windows-x86_64.zip` (portable) |
+| Update signatures | `scripts/sign-other-platforms.sh`, on the Mac (release.sh runs it) | once the workflow has attached its files | `.sig` for the two AppImages and the installer |
 
 The workflow checks out the release's own tag, so all three are built from the same commit. Before attaching
 anything it tests each download: the bundled mpv decodes a picture with no screen or speakers, and
@@ -91,8 +92,20 @@ workflow; `THIRD_PARTY_NOTICES.md` and `licenses/` (shipped in both downloads) c
   standalone build. The plain `.tar.gz` is `reel-mpv` alone, for people who have mpv. `reel-mpv` can also be built
   on a Mac with `scripts/build-linux.sh` (one-time setup is described at the top of the script); the AppImages
   are only made by the workflow.
-- **Windows:** `reel-mpv.exe` plus the Swift and Visual C++ runtime DLLs it needs, and `mpv\` with shinchiro's
-  `mpv.exe` (the build mpv's website links to, FFmpeg built in) and `yt-dlp.exe`. Keep the files together.
+- **Windows:** `Reel.exe` (what you start: a windowed program, so no console window) and `reel-mpv.exe` (the same
+  program as a console one, for terminals and for mpv's library calls), the Swift and Visual C++ runtime DLLs, and
+  `mpv\` with shinchiro's `mpv.exe` (the build mpv's website links to, FFmpeg built in), `vulkan-1.dll` (mpv
+  needs it, and PCs without graphics drivers lack it) and `yt-dlp.exe`. The **installer** (Inno Setup,
+  `packaging/reel.iss`) puts these in `%LOCALAPPDATA%\Programs\Reel` for you alone, with no administrator
+  password: a Start menu entry, Reel in "Open with" for videos and music, `.reel` playlists with their own icon,
+  and an uninstaller. The workflow installs and uninstalls it to check it. The zip is the same files, portable.
+- **Linux menus:** `reel-mpv --install` (from the AppImage) adds Reel to your apps menu and "Open with", for you
+  alone under `~/.local/share`; `--uninstall` takes it out.
+- **Updates:** a release's downloads know their version (the workflow writes it into `Version.swift`). Once a
+  day Reel asks GitHub for the latest release; Ctrl+U installs it after checking its `.sig` against the same
+  release key the Mac app uses (swift-crypto stands in for CryptoKit). The AppImage replaces itself; an installed
+  Windows copy runs the new installer quietly once Reel closes; both then open where you were. The zip and
+  `.tar.gz` are pointed at the release page. Builds of your own (and the workflow's non-release runs) don't update.
 - Windows can't be built on a Mac (Swift can't target Windows from macOS reliably), so that stays on GitHub.
 - The Mac updater only downloads `Reel.zip*`, so the extra files don't affect it.
 
@@ -115,66 +128,43 @@ and update the versions in `THIRD_PARTY_NOTICES.md` to match.
 
 - **Starts where you left off:** with nothing on the command line it reopens the playlist, track and spot you were
   at, paused, as the Mac app does. `--playlist NAME` plays one of your playlists; files, links and lists play once on
-  their own (`reel-mpv clip.mkv "https://x.com/…/status/…" list.m3u`). `--list` and `--print` are still there.
-- **Reel's keys:** Space · ← → exactly 10 s · ↑ ↓ or Ctrl+← → previous / next track · Ctrl+↑ ↓ previous / next
-  playlist · L loop · S shuffle · M mute · F full screen · [ ] = speed · , . frame step · V subtitles · the wheel
-  for volume, Shift+wheel to seek. (Ctrl where the Mac uses ⌘; on a Mac mpv, ⌘ works too.)
-- **A playlist panel** (Tab): the playlist's tracks with the playing one, loops, track volumes and skipped tracks
-  marked; click or Enter to play, Shift+↑ ↓ to move, Del to remove, F2 to rename a track, Shift+F2 the playlist,
-  Ctrl+N for a new playlist. Changes are saved as you make them.
-- **Pasting and dropping** (Ctrl+V, or drop on the window): read by ReelCore, so X, Bilibili, YouTube playlists,
-  streams and folders work as on the Mac, and added to the playlist (at the row under the pointer when the panel is
-  open). Things opened on their own stay out of your playlists.
-- **Saving as you go:** where you are, long videos' places, loops, track lengths and live streams, written back to
-  the same `.reel` files the Mac app uses.
-- **Per track:** its volume level, loop, and title; X and Bilibili looked up just before they play.
-- mpv provides the rest: nearly every format, subtitles, hardware decoding, its on-screen controls, a small
-  borderless window that stays on top and can be dragged.
+  their own (`reel-mpv clip.mkv "https://x.com/…/status/…" list.m3u`). One Reel at a time: opening files while it's
+  open sends them to it.
+- **Reel's keys** (Ctrl where the Mac uses ⌘): Space · ← → exactly 10 s · ↑ ↓ or Ctrl+← → track · Ctrl+↑ ↓
+  playlist · L loop · S shuffle · M mute · F full screen · [ ] = speed · , . frame step · V subtitles · K skip a
+  track · Ctrl+Alt+↑ ↓ 0 track volume · Ctrl+Shift+B black bars · Ctrl+T on top · Ctrl+0 actual size · Ctrl+U update ·
+  right-drag sideways to seek, up and down for volume · the wheel for volume.
+- **The panel** (Tab, or the on-screen controls' playlist button): tracks with loops, levels and skipped ones
+  marked; Enter, Shift+↑ ↓ move, Del remove, F2 rename, Ctrl+F search, Ctrl+Shift+S sort, Ctrl+Z undo (20 steps).
+  **Your playlists** (Shift+Tab, or click the name): open, rename, delete, reorder, clear, Ctrl+N new, Ctrl+E export.
+- **Adding:** Ctrl+V paste, drop, Ctrl+O the system's file picker, Ctrl+Shift+O type a link or path. Things opened
+  on their own play once; Ctrl+S keeps them as a playlist.
+- **Black bars** that are part of the picture are cut (mpv's `cropdetect` reports the lit area; a Lua port of
+  ReelCore's `LetterboxTracker` rules decides), the window keeps its area, and each track remembers its crop.
+- **Remembered:** where you are, long videos' places, loops, levels, crops, volume, shuffle and the bars setting.
+- **Windows:** hover hotkeys — with the pointer over Reel while another app is active, Reel's playing keys work on
+  Reel (Ctrl+H turns them off). **Linux:** Reel uses X11 through XWayland on Wayland desktops, which is what lets
+  it stay on top and open in the corner.
+- mpv provides the rest: nearly every format, subtitles, hardware decoding, Reel-style on-screen controls, media
+  keys (`--media-controls`), see-through WebM where the system allows it.
 
-What's been checked: everything above except renaming (F2, Shift+F2) and Ctrl+N, on a Mac with mpv 0.42, by
-`scripts/test-mpv.sh` (24 checks). **It hasn't yet been used on a real Linux or Windows PC**, and the script is
-written for mpv 0.37 and later (Ubuntu 24.04's version) but has only been run on 0.42.
+What's been checked: `scripts/test-mpv.sh` on a Mac (mpv 0.42) covers the features above; the earlier build was
+also used on a real Windows 10 PC with no graphics driver and on Nobara Linux (KDE Plasma, Wayland, software
+rendering), which is where the Vulkan DLL, software rendering, XWayland and console fixes came from.
 
-## What's missing compared with the Mac app
+## Still different from the Mac app
 
-**Playlists and the library**
-- [ ] Deleting, reordering and searching playlists, sorting tracks, and undo
-- [ ] Saving and exporting `.reel` files, and keeping tracks that were opened on their own as a playlist
-- [ ] Marking tracks as skipped (they're shown struck through and passed over, but can't be changed yet)
-
-**Controls**
-- [ ] Reel's hover controls and gestures (mpv's own on-screen controls are used instead), and hover hotkeys
-- [ ] Changing a track's volume (it's applied and shown, but there's no control for it yet) and the cut-black-bars toggle
-- [ ] Shuffle and volume aren't remembered between runs
-
-**Window and picture**
-- [ ] Black-bar cutting (the logic is in ReelCore; it needs frames from mpv)
-- [ ] See-through WebM
-- [ ] Resizing that keeps the video's shape, and Reel-style corner snapping
-
-**Fitting into the system**
-- [ ] Media keys and Now Playing (MPRIS on Linux, the system media controls on Windows)
-- [x] mpv and yt-dlp bundled: a Linux AppImage and the Windows zip need nothing else installed
-- [ ] "Open with", file associations, menu entries and an installer on Windows (the AppImage has a menu entry
-  and file types, but only once something like AppImageLauncher or Gear Lever adds it)
-- [ ] A JavaScript runtime (Deno) for yt-dlp: YouTube still works without one, but yt-dlp warns that some
-  formats may be missing and that it will be needed
-- [ ] Automatic updates (the Mac's signature check uses Apple's CryptoKit; swift-crypto would replace it)
-- [ ] Format conversion off the Mac (it uses the Mac's hardware encoder)
-
-**Known rough edges**
-- YouTube depends on yt-dlp, which breaks from time to time until it's updated. The Mac uses YouTube's own embedded player instead.
+- Reel's own HUD and gestures are mpv's on-screen controls, set up to act like them.
+- Resizing that keeps the video's shape and Reel-style corner snapping.
+- Hover hotkeys on Linux (Wayland doesn't allow them; Windows only).
+- Format conversion (the Mac uses its hardware encoder).
+- YouTube depends on yt-dlp, which breaks from time to time until it's updated; a JavaScript runtime (Deno) would
+  give yt-dlp some formats it warns about.
 - Windows downloads aren't code-signed, so SmartScreen warns the first time, much like macOS's "Open Anyway".
 
-## The plan
+## Next, if wanted
 
-1. **Reel drives mpv while it plays** — *under way.* Done: the script inside mpv with Reel's keys, the playlist
-   panel, paste and drop, and everything saved back through ReelCore (see "How reel-mpv drives mpv"). Next: trying
-   it on real Linux and Windows machines, the remaining panel features above, and black-bar cutting (mpv's
-   `cropdetect` filter can report the bars; ReelCore's `Letterbox` decides when to cut).
-2. **Packaging** — *started.* Done: mpv and yt-dlp bundled (Linux AppImage, Windows zip). Next: an installer
-   and file associations on Windows, and signed automatic updates using the same release key as the Mac.
-3. **Fully native apps, if wanted.** A GTK window on Linux and a native Windows app, each with mpv built in
-   (libmpv). This is the most polished result, but the screens have to be written for each platform.
+**Fully native apps.** A GTK window on Linux and a native Windows app, each with mpv built in (libmpv). This is
+the most polished result, but the screens have to be written for each platform.
 
 Each step leaves ReelCore as the one shared core, so playlists, links and fixes stay in step with the Mac.

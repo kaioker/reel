@@ -39,3 +39,6 @@ git push -q origin "$TAG"
 "$GH" release create "$TAG" "$OUT/Reel.zip" "$OUT/Reel.zip.sig" "$OUT/Reel.zip.p256.sig" --title "Reel $TAG" --latest \
   --notes "Install or update: \`./install.sh\` (or download Reel.zip, unzip, and drag Reel.app to Applications)."
 echo "Published Reel $TAG"
+
+# the Linux and Windows downloads are built by GitHub now; sign their update files when they're up
+scripts/sign-other-platforms.sh "$TAG" || echo "Run scripts/sign-other-platforms.sh $TAG later: until then Linux and Windows copies are pointed at the release page instead of updating themselves."

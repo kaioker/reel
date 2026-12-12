@@ -26,6 +26,8 @@ enum Backend {
         var playable: Bool
         var live: Bool
         var duration: Double?
+        /// The part of the picture that isn't black bars, found the last time it played ([x, y, w, h] fractions).
+        var crop: [Double]?
         /// Where to start a long video you stopped part-way through.
         var resume: Double?
 
@@ -48,6 +50,7 @@ enum Backend {
             playable = t.isPlayableInSequence
             live = t.isLive
             duration = t.duration
+            crop = t.cropRect.map { [$0.minX, $0.minY, $0.width, $0.height].map(Double.init) }
             resume = t.isStream ? nil : state.position(for: t.source)
         }
     }
@@ -127,6 +130,16 @@ enum Backend {
 
         case "choose-files":
             reply(["text": chooseFiles()])
+
+        case "update-check":
+            await updateCheck(now: rest.first == "now")
+
+        case "update-install":
+            await updateInstall()
+
+        case "open-page":
+            guard let url = rest.first else { refuse("open-page needs a link") }
+            openPage(url)
 
         default:
             refuse("unknown command \(command)")
@@ -253,6 +266,8 @@ enum Backend {
         var path: String?
         var tracks: [LooseTrack]?
         var volume: Double?
+        var crop: [Double]?
+        var hover: Bool?
     }
 
     static func edit(_ e: Edit) -> Never {

@@ -28,6 +28,8 @@ let usage = """
       reel-mpv --list                                     show your playlists
       reel-mpv --print ...                                show what would play, without playing
       reel-mpv --check                                    show which mpv and yt-dlp it uses
+      reel-mpv --install                                  Linux: add Reel to your apps menu and "Open with"
+      reel-mpv --uninstall                                Linux: take it out again
 
     While it plays: Space play/pause · ← → 10 s · ↑ ↓ or Ctrl+← → track · Ctrl+↑ ↓ playlist ·
     Tab playlist panel · Ctrl+V paste links or files · L loop · S shuffle · M mute · F full screen ·
@@ -36,6 +38,15 @@ let usage = """
     """
 
 func fail(_ message: String) -> Never {
+    #if os(Windows)
+    // Reel.exe (the windowed copy) has no console to print to: say it in a box instead
+    if GetConsoleWindow() == nil {
+        _ = "Reel couldn't start: \(message)".withCString(encodedAs: UTF16.self) { text in
+            "Reel".withCString(encodedAs: UTF16.self) { MessageBoxW(nil, text, $0, UINT(MB_OK | MB_ICONERROR)) }
+        }
+        exit(1)
+    }
+    #endif
     FileHandle.standardError.write(Data("reel-mpv: \(message)\n".utf8))
     exit(1)
 }
@@ -75,6 +86,8 @@ struct Session: Encodable {
     /// mpv's volume and shuffle as you left them.
     var volume: Double? = State.load().volume
     var shuffle: Bool? = State.load().shuffle
+    var cutBars: Bool = State.load().cutBars ?? true
+    var hoverKeys: Bool = State.load().hoverKeys ?? true
 }
 
 func session(for p: Playlist, start: Int, at time: Double? = nil, paused: Bool) -> Session {
@@ -134,6 +147,17 @@ func linuxWindowArguments() -> [String] {
     #endif
 }
 
+/// Where a second Reel finds this one (Windows: also the pipe the hover hotkeys send keys through).
+func hoverArguments() -> [String] {
+    #if os(Windows)
+    return ["--input-ipc-server=" + HoverKeys.pipePath]
+    #elseif os(Linux)
+    return OneReel.socketPath.map { ["--input-ipc-server=" + $0] } ?? []
+    #else
+    return []
+    #endif
+}
+
 func mpvArguments(script: String) -> [String] {
     // mpv plays YouTube through yt-dlp: the same one ReelCore uses
     (ytDlp.map { ["--script-opts-append=ytdl_hook-ytdl_path=" + $0] } ?? []) + [
@@ -144,9 +168,21 @@ func mpvArguments(script: String) -> [String] {
         // a computer with no graphics driver (a virtual machine, a very old PC) only has a software renderer:
         // mpv refuses it by default and shows a black window, so use it — slow, but you see the video
         "--gpu-sw=yes",
-    ] + linuxWindowArguments() + [
+        // transparent WebM keeps its transparency (not mpv's checkerboard), so where the system allows a
+        // see-through window, what's behind shows through
+        "--background=none",
+    ] + linuxWindowArguments() + hoverArguments() + [
         // Reel's panel says where to paste and drop when there's nothing to play, instead of mpv's logo
         "--script-opts-append=osc-idlescreen=no",
+        // mpv's own controls, set up like Reel's: they show while the pointer is over the lower half and fade
+        // quickly; the title shows Reel's name for the track; the menu button and the title open Reel's playlist
+        // (mpv's own playlist menu doesn't know about skipped tracks or your other playlists)
+        "--script-opts-append=osc-deadzonesize=0.5", "--script-opts-append=osc-hidetimeout=800",
+        "--script-opts-append=osc-fadeduration=150", "--script-opts-append=osc-title=${media-title}",
+        "--script-opts-append=osc-menu_mbtn_left_command=script-message-to reel panel",
+        "--script-opts-append=osc-title_mbtn_left_command=script-message-to reel panel",
+        "--script-opts-append=osc-playlist_prev_mbtn_right_command=script-message-to reel panel",
+        "--script-opts-append=osc-playlist_next_mbtn_right_command=script-message-to reel panel",
         "--script=" + script,
     ]
 }
@@ -193,12 +229,28 @@ if arguments == ["--check"] {
     exit(mpv == nil ? 1 : 0)
 }
 
+if arguments == ["--install"] || arguments == ["--uninstall"] {
+    #if os(Linux)
+    if arguments == ["--install"] { Installer.install() } else { Installer.uninstall() }
+    #else
+    print("Reel's installer does this on Windows (and the Mac app installs itself); --install is for Linux.")
+    exit(1)
+    #endif
+}
+
 if arguments == ["--list"] {
     let lists = Backend.savedPlaylists
     if lists.isEmpty { print("No playlists yet (\(Library.folder?.path ?? "no library folder")).") }
     for p in lists { print("\(p.name)  (\(p.tracks.count) track\(p.tracks.count == 1 ? "" : "s"))") }
     exit(0)
 }
+
+#if os(Windows)
+if !printOnly && !arguments.contains("--playlist") { HoverKeys.handOff(arguments) }
+#endif
+#if os(Linux)
+if !printOnly && !arguments.contains("--playlist") && TestEnv["REEL_MPV_EXTRA"] == nil { OneReel.handOff(arguments) }
+#endif
 
 Backend.settleLibrary()
 var start: Session
@@ -230,7 +282,14 @@ if printOnly {
 guard let mpv = findMPV() else {
     fail("couldn't find mpv. The AppImage (Linux) and the zip (Windows) come with it; otherwise install it from https://mpv.io/installation/ (or set REEL_MPV to where it is).")
 }
-guard let me = Bundle.main.executablePath else { fail("couldn't tell where reel-mpv is") }
+guard var me = Bundle.main.executablePath else { fail("couldn't tell where reel-mpv is") }
+#if os(Windows)
+// Reel.exe is the windowed copy of reel-mpv.exe. mpv runs the library calls through the console one, which it
+// starts with a hidden console that the programs it runs in turn (PowerShell's file picker) share, so no console
+// windows flash up.
+let consoleCopy = URL(fileURLWithPath: me).deletingLastPathComponent().appendingPathComponent("reel-mpv.exe").path
+if FileManager.default.isExecutableFile(atPath: consoleCopy) { me = consoleCopy }
+#endif
 
 // The script and the session, in files of their own for this run (removed when mpv closes).
 let work = FileManager.default.temporaryDirectory.appendingPathComponent("reel-mpv-\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
@@ -252,6 +311,18 @@ environment["REEL_MPV_EXE"] = me
 environment["REEL_MPV_SESSION"] = sessionFile.path
 player.environment = environment
 do { try player.run() } catch { fail("couldn't start mpv: \(error.localizedDescription)") }
+#if os(Windows)
+HoverKeys.start(mpv: player.processIdentifier)
+#endif
 player.waitUntilExit()
+// an update to finish now mpv has closed (Updater.swift): the new AppImage, or the Windows installer
+if let data = try? Data(contentsOf: work.appendingPathComponent("after-quit.json")),
+   let next = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let run = next["run"] as? String {
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: run)
+    p.arguments = next["arguments"] as? [String] ?? []
+    p.environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("APPIMAGE") && $0.key != "APPDIR" && $0.key != "ARGV0" && $0.key != "OWD" }
+    try? p.run()
+}
 try? FileManager.default.removeItem(at: work)
 exit(player.terminationStatus)

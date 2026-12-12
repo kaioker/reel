@@ -18,6 +18,8 @@ B=$PWD/.build/testing/release/reel-mpv
 for n in alpha bravo charlie; do
   ffmpeg -loglevel error -y -f lavfi -i testsrc=size=320x180:rate=30:duration=30 -f lavfi -i anullsrc=r=44100:cl=stereo -t 30 -c:v libx264 -c:a aac "$W/clips/$n.mp4"
 done
+# a 16:9 picture stored in a 4:3 frame: black bars above and below, part of the picture
+ffmpeg -loglevel error -y -f lavfi -i testsrc2=size=320x180:rate=30:duration=20 -f lavfi -i anullsrc=r=44100:cl=stereo -t 20 -vf "pad=320:240:0:30:black" -c:v libx264 -c:a aac "$W/clips/letterbox.mp4"
 ffmpeg -loglevel error -y -f lavfi -i testsrc2=size=320x180:rate=10:duration=700 -f lavfi -i anullsrc=r=44100:cl=stereo -t 700 -c:v libx264 -b:v 50k -c:a aac "$W/clips/long.mp4"
 
 export REEL_LIBRARY=$W/lib REEL_STATE=$W/state.json
@@ -137,6 +139,12 @@ ctl '["keypress","DOWN"]' '["keypress","ENTER"]' sleep:1.2 >/dev/null
 check "Return opens one" "$(state | sed 's/ tracks=.*//; s/.*playlist=/playlist=/') $(state | sed 's/.*view=//; s/ shown.*//')" "playlist=Second tracks"
 ctl '["keypress","Ctrl+O"]' sleep:0.4 >/dev/null; typekeys "$W/clips/alpha.mp4"; ctl '["keypress","ENTER"]' sleep:1.5 >/dev/null
 check "Ctrl+Shift+O opens a typed link or path, into the playlist" "$("$B" --json playlist "$(state >/dev/null; "$B" --json playlists | json '[p["id"] for p in d["playlists"] if p["name"] == "Second"][0]')" | json '[t["title"] for t in d["tracks"]]')" "['alpha']"
+# right-drag: a sideways drag to the middle of the window seeks to the middle of the video; up turns it up
+ctl '["mouse",40,100]' '["keydown","MBTN_RIGHT"]' '["mouse",120,100]' sleep:0.2 '["mouse",160,100]' sleep:0.3 '["keyup","MBTN_RIGHT"]' sleep:0.5 >/dev/null
+mid=$(ctl '["get_property","osd-dimensions/w"]' '["get_property","percent-pos"]' | tr '\n' ' ')
+check "right-drag sideways seeks (the window is the bar)" "$(python3 -c "w, p = map(float, '$mid'.split()); print(abs(p - 100 * 160 / w) < 2)")" "True"
+ctl '["set_property","volume",50]' '["mouse",100,100]' '["keydown","MBTN_RIGHT"]' '["mouse",100,80]' sleep:0.2 '["mouse",100,60]' sleep:0.3 '["keyup","MBTN_RIGHT"]' sleep:0.3 >/dev/null
+check "right-drag up turns it up" "$(ctl '["get_property","volume"]')" "70.0"
 ctl '["set_property","volume",55]' '["keypress","s"]' sleep:1.6 >/dev/null
 check "volume and shuffle remembered" "$(json 'd["volume"], d["shuffle"]' < "$W/state.json")" "55 True"
 ctl '["keypress","q"]' >/dev/null 2>&1; sleep 1
@@ -146,6 +154,57 @@ ctl '["keypress","s"]' '["set_property","volume",100]' sleep:1.6 '["keypress","q
 "$B" --json edit "{\"op\":\"export\",\"path\":\"$W/shared\",\"playlist\":\"$P\"}" >/dev/null
 check "export writes a .reel to share" "$(json 'd["name"], len(d["tracks"]), "id" in d' < "$W/shared.reel")" "Playlist 1 5 False"
 check "export suggests a free name" "$("$B" --json edit '{"op":"export-path","name":"a/b"}' | json 'd["path"].endswith("a-b.reel")')" "True"
+
+print -P "\n%BBlack bars%b"
+S2=$("$B" --json playlists | json '[p["id"] for p in d["playlists"] if p["name"] == "Second"][0]')
+"$B" --json add "$S2" 0 "$W/clips/letterbox.mp4" >/dev/null
+start --playlist Second
+ctl sleep:4 >/dev/null
+win=$(ctl '["get_property","osd-dimensions/w"]' '["get_property","osd-dimensions/h"]' | tr '\n' ' ')
+check "bars in the picture are cut, the window takes its shape" "$(ctl '["get_property","video-crop"]') $(python3 -c "w, h = map(int, '$win'.split()); print(abs(w / h - 16 / 9) < 0.03)")" "320x180+0+30 True"
+check "and the track remembers them" "$("$B" --json playlist "$S2" | json 'd["tracks"][0]["crop"]')" "[0, 0.125, 1, 0.75]"
+ctl '["keypress","Ctrl+B"]' sleep:0.8 >/dev/null
+check "Ctrl+Shift+B shows them again, remembered" "$(ctl '["get_property","video-crop"]')|$(json 'd["cutBars"]' < "$W/state.json")" "|False"
+ctl '["keypress","Ctrl+B"]' sleep:2.5 >/dev/null
+check "and cuts them again" "$(ctl '["get_property","video-crop"]') $(json 'd["cutBars"]' < "$W/state.json")" "320x180+0+30 True"
+ctl '["keypress","q"]' >/dev/null 2>&1; sleep 1
+
+print -P "\n%BOpening files while Reel is open%b"
+start --playlist Second
+open=$(python3 -c "import json, sys; print(json.dumps(json.dumps(sys.argv[1:])))" "$W/clips/charlie.mp4" "$W/clips/bravo.mp4")
+ctl "[\"script-message-to\",\"reel\",\"open\",$open]" sleep:0.1 >/dev/null
+open=$(python3 -c "import json, sys; print(json.dumps(json.dumps(sys.argv[1:])))" "$W/clips/alpha.mp4")
+ctl "[\"script-message-to\",\"reel\",\"open\",$open]" sleep:2 >/dev/null
+check "files handed over close together play as one list of their own" \
+  "$(ctl '["script-message-to","reel","reel-state"]' sleep:0.5 >/dev/null; grep REEL-STATE "$W/mpv.log" | tail -1 | grep -o 'playlist=[^ ]*') $(ctl '["get_property","playlist-count"]') $(ctl '["get_property","filename"]')" \
+  "playlist=- 3 charlie.mp4"
+ctl '["keypress","q"]' >/dev/null 2>&1; sleep 1
+
+print -P "\n%BUpdates%b"
+if swift scripts/release-signing.swift public >/dev/null 2>&1; then
+  U="$W/upd"; rm -rf "$U"; mkdir -p "$U/current"
+  arch=$([[ $(uname -m) == arm64 ]] && echo aarch64 || echo x86_64)
+  new="$U/Reel-linux-$arch.AppImage"
+  printf '#!/bin/sh\necho "new $*" > "%s/relaunched"\n' "$U" > "$new"; chmod +x "$new"
+  swift scripts/release-signing.swift sign "$new" >/dev/null
+  port=8791
+  printf '{"tag_name":"v99.1.1","html_url":"https://example.invalid/r","assets":[{"name":"Reel-linux-%s.AppImage","browser_download_url":"http://127.0.0.1:%s/Reel-linux-%s.AppImage"},{"name":"Reel-linux-%s.AppImage.sig","browser_download_url":"http://127.0.0.1:%s/Reel-linux-%s.AppImage.sig"}]}' $arch $port $arch $arch $port $arch > "$U/latest.json"
+  (cd "$U" && python3 -m http.server $port --bind 127.0.0.1 >/dev/null 2>&1 &); sleep 1
+  echo old > "$U/current/Reel.AppImage"; chmod +x "$U/current/Reel.AppImage"
+  export REEL_VERSION=26.1.1 REEL_UPDATE_URL="http://127.0.0.1:$port/latest.json" REEL_UPDATE_APPIMAGE="$U/current/Reel.AppImage"
+  check "a newer release is found" "$("$B" --json update-check now | json 'd["tag"] + " " + d["kind"]')" "v99.1.1 install"
+  check "the same version isn't offered" "$(REEL_VERSION=99.1.1 "$B" --json update-check now | json 'd.get("tag")')" "None"
+  cp "$new.sig" "$U/good.sig"; echo "AAAA$(cat "$new.sig" | cut -c5-)" > "$new.sig"
+  check "a download that isn't signed by Reel's key is refused" "$("$B" --json update-install | json 'd.get("error", "")[:40]') $(cat "$U/current/Reel.AppImage")" "the download isn't signed with Reel's re old"
+  cp "$U/good.sig" "$new.sig"
+  start --playlist Second
+  ctl '["keypress","Ctrl+u"]' sleep:2 '["keypress","Ctrl+u"]' sleep:4 >/dev/null 2>&1
+  check "Ctrl+U installs it and Reel opens again" "$(head -c 30 "$U/current/Reel.AppImage" | head -1) | $(cat "$U/relaunched" 2>/dev/null)" "#!/bin/sh | new "
+  unset REEL_VERSION REEL_UPDATE_URL REEL_UPDATE_APPIMAGE
+  pkill -f "http.server $port" 2>/dev/null
+else
+  print "  (skipped: this Mac doesn't have Reel's release key)"
+fi
 
 print -P "\n%BOpened on their own%b"
 before=$(md5 -q "$W/lib/Playlist 1.reel")

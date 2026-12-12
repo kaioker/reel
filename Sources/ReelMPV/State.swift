@@ -23,6 +23,12 @@ struct State: Codable {
     /// mpv's volume and whether shuffle was on, as you left them.
     var volume: Double?
     var shuffle: Bool?
+    /// Cut black bars that are part of a video's picture (on unless you turned it off), as the Mac's ⇧⌘B.
+    var cutBars: Bool?
+    /// Windows: Reel's keys work with the pointer over it while another app is active (on unless turned off).
+    var hoverKeys: Bool?
+    /// When Reel last asked GitHub for a newer release (once a day).
+    var updateChecked: Date?
     /// The last changes to playlists, newest last, for undo (see Editing.swift). Optional in the file, so state
     /// saved before undo existed still reads.
     private var undoSteps: [Backend.UndoStep]?
