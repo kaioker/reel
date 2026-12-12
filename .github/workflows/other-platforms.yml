@@ -145,6 +145,7 @@ jobs:
             echo "== $arch"
             run=""; [ "$arch" = aarch64 ] && run=qemu-aarch64-static  # see "Make the AppImages"
             [ "$arch" = aarch64 ] && export QEMU_LD_PREFIX=/usr/aarch64-linux-gnu
+            "AppDir-$arch/usr/bin/mpv/yt-dlp" --version
             # mpv from the AppImage decodes a picture with no screen or speakers, started the way reel-mpv starts it
             # (its own folder as APPDIR, no APPIMAGE, updates off, yt-dlp on PATH: see mpvEnvironment in main.swift)
             env APPDIR="$PWD/AppDir-$arch/usr/bin/mpv" DISABLE_AUTO_UPDATES=1 PATH="$PWD/AppDir-$arch/usr/bin/mpv:$PATH" \
