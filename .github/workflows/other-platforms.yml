@@ -142,8 +142,11 @@ jobs:
           for arch in x86_64 aarch64; do
             echo "== $arch"
             run=""; [ "$arch" = aarch64 ] && run=qemu-aarch64-static  # see "Make the AppImages"
-            # mpv from the AppImage plays a test picture with no screen or speakers
-            "AppDir-$arch/usr/bin/mpv/AppRun" --no-config --vo=null --ao=null --msg-level=all=warn "av://lavfi:testsrc=duration=2"
+            # mpv from the AppImage decodes a picture with no screen or speakers, started the way reel-mpv starts it
+            # (its own folder as APPDIR, no APPIMAGE, updates off, yt-dlp on PATH: see mpvEnvironment in main.swift)
+            env APPDIR="$PWD/AppDir-$arch/usr/bin/mpv" DISABLE_AUTO_UPDATES=1 PATH="$PWD/AppDir-$arch/usr/bin/mpv:$PATH" \
+              "AppDir-$arch/usr/bin/mpv/AppRun" --no-config --vo=null --ao=null --frames=1 --msg-level=all=warn docs/icon-256.png 2>&1 | tee mpv.txt
+            if grep -q "Cannot find suitable binary\|needs yt-dlp" mpv.txt; then echo "mpv's launcher tried to ask something"; exit 1; fi
             # and the finished AppImage finds its own mpv and yt-dlp (extract-and-run: no FUSE on the runner)
             $run "./out/Reel-linux-$arch.AppImage" --appimage-extract-and-run --check | tee check.txt
             grep -q "mpv v" check.txt && grep -q "^yt-dlp: .*/usr/bin/mpv/yt-dlp" check.txt

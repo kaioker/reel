@@ -91,6 +91,24 @@ func resumeSession() -> Session {
     return session(for: p, start: p.tracks.firstIndex(where: \.isPlayableInSequence) ?? 0, paused: true)
 }
 
+/// The environment mpv runs in. On Linux the AppImage's mpv is itself a portable AppImage folder, started through
+/// its own launcher, which reads APPDIR: point that at mpv's folder (Reel's AppImage sets it to Reel's), and keep
+/// the launcher's extras away, because it would offer to download yt-dlp when none is on PATH and try to update
+/// "the AppImage" (here, Reel's).
+func mpvEnvironment(for mpv: String) -> [String: String] {
+    var env = ProcessInfo.processInfo.environment
+    #if os(Linux)
+    if let dir = bundledFolder.map(nativePath), mpv.hasPrefix(dir + "/") {
+        env["APPDIR"] = dir
+        env["APPIMAGE"] = nil
+        env["ARGV0"] = nil
+        env["DISABLE_AUTO_UPDATES"] = "1"
+        if let ytDlp { env["PATH"] = (ytDlp as NSString).deletingLastPathComponent + ":" + (env["PATH"] ?? "/usr/bin:/bin") }
+    }
+    #endif
+    return env
+}
+
 func mpvArguments(script: String) -> [String] {
     // mpv plays YouTube through yt-dlp: the same one ReelCore uses
     (ytDlp.map { ["--script-opts-append=ytdl_hook-ytdl_path=" + $0] } ?? []) + [
@@ -124,10 +142,11 @@ if arguments.contains("--help") || arguments.contains("-h") {
 
 if arguments == ["--check"] {
     // Which mpv and yt-dlp this would use, and their versions (for a new machine, and for the build's own test)
-    func firstLine(_ exe: String, _ args: [String]) -> String {
+    func firstLine(_ exe: String, _ args: [String], environment: [String: String]? = nil) -> String {
         let p = Process(), pipe = Pipe()
         p.executableURL = URL(fileURLWithPath: exe)
         p.arguments = args
+        if let environment { p.environment = environment }
         p.standardOutput = pipe
         p.standardError = FileHandle.nullDevice
         do { try p.run() } catch { return "doesn't run: \(error.localizedDescription)" }
@@ -136,7 +155,7 @@ if arguments == ["--check"] {
         return String(decoding: out, as: UTF8.self).split(whereSeparator: \.isNewline).first.map(String.init) ?? "(no version)"
     }
     let mpv = findMPV()
-    print("mpv:    " + (mpv.map { "\($0)\n        \(firstLine($0, ["--no-config", "--version"]))" } ?? "not found"))
+    print("mpv:    " + (mpv.map { "\($0)\n        \(firstLine($0, ["--no-config", "--version"], environment: mpvEnvironment(for: $0)))" } ?? "not found"))
     print("yt-dlp: " + (ytDlp.map { "\($0)\n        \(firstLine($0, ["--version"]))" } ?? "not found (YouTube won't play)"))
     exit(mpv == nil ? 1 : 0)
 }
@@ -195,7 +214,7 @@ let player = Process()
 player.executableURL = URL(fileURLWithPath: mpv)
 // Test builds: REEL_MPV_EXTRA adds mpv options, one per line (the tests give mpv a control socket and logging).
 player.arguments = mpvArguments(script: scriptFile.path) + (TestEnv["REEL_MPV_EXTRA"]?.split(separator: "\n").map(String.init) ?? [])
-var environment = ProcessInfo.processInfo.environment
+var environment = mpvEnvironment(for: mpv)
 environment["REEL_MPV_EXE"] = me
 environment["REEL_MPV_SESSION"] = sessionFile.path
 player.environment = environment
