@@ -76,7 +76,7 @@ from Homebrew and uses its own test playlists.
 | Windows | the same workflow | the same | `reel-mpv-windows-x86_64.zip` |
 
 The workflow checks out the release's own tag, so all three are built from the same commit. Before attaching
-anything it tests each download: the bundled mpv plays a test picture with no screen or speakers, and
+anything it tests each download: the bundled mpv decodes a picture with no screen or speakers, and
 `reel-mpv --check` must find the download's own mpv and yt-dlp (the ARM AppImage runs under qemu for this). It
 can also be started by hand from the Actions tab ("Run workflow"); then the files are kept as the run's
 artifacts instead of being attached to a release.

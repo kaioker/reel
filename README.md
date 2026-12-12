@@ -154,7 +154,8 @@ Every release includes it, built from the same code as the Mac app:
 - **Linux:** [Intel/AMD](https://github.com/kaioker/reel/releases/latest/download/Reel-linux-x86_64.AppImage) ·
   [ARM](https://github.com/kaioker/reel/releases/latest/download/Reel-linux-aarch64.AppImage). One AppImage that
   runs on any distribution, with mpv and yt-dlp inside: make it executable (`chmod +x Reel-linux-*.AppImage`)
-  and run it. If you already have mpv, `reel-mpv-linux-*.tar.gz` on the release is reel-mpv alone (a few MB).
+  and run it. (AppImages need FUSE, which most desktops have; without it, run it with `--appimage-extract-and-run`.)
+  If you already have mpv, `reel-mpv-linux-*.tar.gz` on the release is reel-mpv alone.
 - **Windows:** [64-bit](https://github.com/kaioker/reel/releases/latest/download/reel-mpv-windows-x86_64.zip),
   with mpv and yt-dlp inside. Unzip it, keep the files together and run `reel-mpv.exe`.
 

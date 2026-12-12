@@ -74,7 +74,9 @@ print -P "\n%Bmpv%b"
 start
 check "reopens where you left off, paused" "$(ctl '["get_property","media-title"]' '["get_property","time-pos"]' '["get_property","pause"]' | tr '\n' ' ')" "long 123.4 true "
 ctl '["keypress","SPACE"]' '["keypress","RIGHT"]' sleep:0.5 >/dev/null
-check "Space plays, → skips exactly 10 s" "$(ctl '["get_property","pause"]' '["get_property","time-pos"]' | tr '\n' ' ' | sed -E 's/ ([0-9]+)\.[0-9]+ / \1 /')" "false 133 "
+pos=$(ctl '["get_property","pause"]' '["get_property","time-pos"]' | tr '\n' ' ')
+# exactly 10 s on from 123.4, plus the moment it kept playing before this read
+check "Space plays, → skips exactly 10 s" "$(python3 -c "p, t = '$pos'.split(); print(p, 133.4 <= float(t) < 135)")" "false True"
 ctl '["keypress","Ctrl+RIGHT"]' sleep:1 >/dev/null
 check "Ctrl+→ next track, round to the first" "$(ctl '["get_property","media-title"]')" "Alpha"
 check "its own volume and loop" "$(ctl '["get_property","af"]' '["get_property","loop-file"]' | tr '\n' ' ')" '[{"name": "lavfi", "enabled": true, "params": {"graph": "volume=-6.00dB"}}] inf '
