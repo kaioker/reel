@@ -12,6 +12,7 @@
 //   reel-mpv --playlist "Dance Night"                        play one of your playlists
 //   reel-mpv --list                                          your playlists
 //   reel-mpv --print ...                                     what would play, without playing it
+//   reel-mpv --check                                         which mpv and yt-dlp it uses
 import Foundation
 import ReelCore
 
@@ -23,6 +24,7 @@ let usage = """
       reel-mpv --playlist NAME                            play one of your playlists
       reel-mpv --list                                     show your playlists
       reel-mpv --print ...                                show what would play, without playing
+      reel-mpv --check                                    show which mpv and yt-dlp it uses
 
     While it plays: Space play/pause · ← → 10 s · ↑ ↓ or Ctrl+← → track · Ctrl+↑ ↓ playlist ·
     Tab playlist panel · Ctrl+V paste links or files · L loop · S shuffle · M mute · F full screen ·
@@ -35,10 +37,11 @@ func fail(_ message: String) -> Never {
     exit(1)
 }
 
-/// mpv itself: REEL_MPV if set, else the first `mpv` (`mpv.exe`) on PATH.
+/// mpv itself: REEL_MPV if set, else the one in the download (mpv.exe on Windows; on Linux the AppImage carries
+/// a portable mpv whose AppRun starts it), else the first `mpv` (`mpv.exe`) on PATH.
 func findMPV() -> String? {
     if let chosen = ProcessInfo.processInfo.environment["REEL_MPV"], FileManager.default.isExecutableFile(atPath: chosen) { return chosen }
-    return findExecutable("mpv")
+    return bundledProgram("mpv.exe", "AppRun", "mpv") ?? findExecutable("mpv")
 }
 
 /// The tracks named on the command line, read exactly as the Mac app reads a drop or a paste (a .reel file plays
@@ -89,13 +92,14 @@ func resumeSession() -> Session {
 }
 
 func mpvArguments(script: String) -> [String] {
-    [
+    // mpv plays YouTube through yt-dlp: the same one ReelCore uses
+    (ytDlp.map { ["--script-opts-append=ytdl_hook-ytdl_path=" + $0] } ?? []) + [
         "--ontop", "--no-border", "--title=Reel", "--force-window=immediate", "--idle=yes", "--keep-open=no",
         "--autofit=640x360", "--geometry=-24-72", "--snap-window", "--msg-level=all=warn",
         // drops are added to the playlist (Reel's script reads them), never replace it
         "--drag-and-drop=append",
         // Reel's panel says where to paste and drop when there's nothing to play, instead of mpv's logo
-        "--script-opts=osc-idlescreen=no",
+        "--script-opts-append=osc-idlescreen=no",
         "--script=" + script,
     ]
 }
@@ -103,6 +107,8 @@ func mpvArguments(script: String) -> [String] {
 // MARK: Running
 
 var arguments = Array(CommandLine.arguments.dropFirst())
+let ytDlp = ytDlpPath()
+MediaResolver.otherYtDlp.withLock { $0 = ytDlp }
 
 if arguments.first == "--json" {
     await Backend.run(Array(arguments.dropFirst()))
@@ -114,6 +120,25 @@ arguments.removeAll { $0 == "--print" }
 if arguments.contains("--help") || arguments.contains("-h") {
     print(usage, terminator: "")
     exit(0)
+}
+
+if arguments == ["--check"] {
+    // Which mpv and yt-dlp this would use, and their versions (for a new machine, and for the build's own test)
+    func firstLine(_ exe: String, _ args: [String]) -> String {
+        let p = Process(), pipe = Pipe()
+        p.executableURL = URL(fileURLWithPath: exe)
+        p.arguments = args
+        p.standardOutput = pipe
+        p.standardError = FileHandle.nullDevice
+        do { try p.run() } catch { return "doesn't run: \(error.localizedDescription)" }
+        let out = pipe.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        return String(decoding: out, as: UTF8.self).split(whereSeparator: \.isNewline).first.map(String.init) ?? "(no version)"
+    }
+    let mpv = findMPV()
+    print("mpv:    " + (mpv.map { "\($0)\n        \(firstLine($0, ["--no-config", "--version"]))" } ?? "not found"))
+    print("yt-dlp: " + (ytDlp.map { "\($0)\n        \(firstLine($0, ["--version"]))" } ?? "not found (YouTube won't play)"))
+    exit(mpv == nil ? 1 : 0)
 }
 
 if arguments == ["--list"] {
@@ -151,7 +176,7 @@ if printOnly {
 }
 
 guard let mpv = findMPV() else {
-    fail("mpv isn't installed. Get it from https://mpv.io/installation/ (or set REEL_MPV to where it is).")
+    fail("couldn't find mpv. The AppImage (Linux) and the zip (Windows) come with it; otherwise install it from https://mpv.io/installation/ (or set REEL_MPV to where it is).")
 }
 guard let me = Bundle.main.executablePath else { fail("couldn't tell where reel-mpv is") }
 

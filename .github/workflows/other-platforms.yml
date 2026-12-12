@@ -2,8 +2,15 @@
 # Mac release, and attaches them to that release. release.sh publishes the release; this starts when it does.
 # "Run workflow" on the Actions tab builds them without a release (the files are kept as the run's artifacts).
 #
+# What's made:
+#   Reel-linux-x86_64.AppImage, Reel-linux-aarch64.AppImage   reel-mpv with its own mpv and yt-dlp: nothing to install
+#   reel-mpv-linux-x86_64.tar.gz, reel-mpv-linux-aarch64.tar.gz   reel-mpv alone, for people who have mpv already
+#   reel-mpv-windows-x86_64.zip                                   reel-mpv with its own mpv and yt-dlp
+#
 # The Swift version matches the Mac's (Apple's Swift); when that moves, update SWIFT and the Linux SDK checksum
 # (both on https://www.swift.org/install/), here and in scripts/build-linux.sh.
+# The bundled mpv and yt-dlp are pinned below by release and SHA-256 (GitHub shows each file's digest on its
+# release page). When they move, update them here and in THIRD_PARTY_NOTICES.md.
 name: Linux and Windows builds
 
 on:
@@ -17,6 +24,23 @@ permissions:
 env:
   SWIFT: "6.4.2"
   LINUX_SDK_CHECKSUM: 3786b179936d9cc9e266dd506bd1654176358d7b25288e243359f4d17cc4dc5a
+  # mpv for Linux: pkgforge-dev's portable "anylinux" AppImages (they carry their own libraries)
+  MPV_LINUX_URL: https://github.com/pkgforge-dev/mpv-AppImage/releases/download/v0.42.0%402026-12-11_1797008334
+  MPV_LINUX_NAME: mpv-v0.42.0-anylinux
+  MPV_LINUX_X86_64_SHA256: 837b501955a2717e58cdf1575b2e488badd0935f35abcfd98607d6b33df0cf36
+  MPV_LINUX_AARCH64_SHA256: 8092eab51eac974ca9adf3754123e746f113521780021e02163037da6dd8b1dd
+  # mpv for Windows: shinchiro's build, the one mpv's website links to
+  MPV_WINDOWS_URL: https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261210/mpv-x86_64-20261210-git-afd386480c.7z
+  MPV_WINDOWS_SHA256: f91b579ecbbf620c7dcd4de100e5a79589fb5ea224e9d2e95c78c792d5eea63a
+  # yt-dlp's own standalone builds
+  YTDLP_URL: https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.06
+  YTDLP_LINUX_X86_64_SHA256: babeaad74de6d6457ea026b3934fff8de57e0d65a353d93895957af07c427046
+  YTDLP_LINUX_AARCH64_SHA256: 08f4e51c5b8ed97db1a9ee4b0a30d4865472223f8ebb8684dc343f726e2cac31
+  YTDLP_WINDOWS_SHA256: ac8abef21e2c2a6a341cff7969b05497aad40390b22beb5ab1bd1cdcf8792df5
+  # the AppImage runtime (the small program at the front of an AppImage that opens the files inside it)
+  APPIMAGE_RUNTIME_URL: https://github.com/AppImage/type2-runtime/releases/download/20251108
+  APPIMAGE_RUNTIME_X86_64_SHA256: 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
+  APPIMAGE_RUNTIME_AARCH64_SHA256: 00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444
 
 jobs:
   linux:
@@ -46,6 +70,82 @@ jobs:
           name: linux
           path: out/*
 
+  appimage:
+    name: Linux AppImages (with mpv)
+    needs: linux
+    # Not in a container: the ARM AppImage is tested by running it, which needs qemu registered with the system.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ github.event.release.tag_name || github.sha }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: linux
+          path: built
+      - name: Tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends qemu-user-static binfmt-support squashfs-tools
+      - name: Make the AppImages
+        run: |
+          set -euo pipefail
+          fetch() {  # file, url, sha256
+            curl -fsSL --retry 3 -o "$1" "$2"
+            echo "$3  $1" | sha256sum -c --quiet -
+          }
+          mkdir -p dl out
+          for arch in x86_64 aarch64; do
+            ARCH=${arch^^}
+            mpv_sha=MPV_LINUX_${ARCH}_SHA256; yt_sha=YTDLP_LINUX_${ARCH}_SHA256; rt_sha=APPIMAGE_RUNTIME_${ARCH}_SHA256
+            yt_name=yt-dlp_linux; [ "$arch" = aarch64 ] && yt_name=yt-dlp_linux_aarch64
+            ad="$PWD/AppDir-$arch"
+            rm -rf "$ad" && mkdir -p "$ad/usr/bin"
+            tar -xzf "built/reel-mpv-linux-$arch.tar.gz" -C "$ad/usr/bin" ./reel-mpv
+
+            # mpv: the portable AppImage, unpacked into usr/bin/mpv (reel-mpv starts it through its AppRun)
+            fetch "dl/mpv-$arch.AppImage" "$MPV_LINUX_URL/$MPV_LINUX_NAME-$arch.AppImage" "${!mpv_sha}"
+            chmod +x "dl/mpv-$arch.AppImage"
+            rm -rf unpack && mkdir unpack
+            (cd unpack && "../dl/mpv-$arch.AppImage" --appimage-extract >/dev/null)
+            mv "$(find unpack -mindepth 1 -maxdepth 1 -type d | head -1)" "$ad/usr/bin/mpv"
+            fetch "$ad/usr/bin/mpv/yt-dlp" "$YTDLP_URL/$yt_name" "${!yt_sha}"
+            chmod +x "$ad/usr/bin/mpv/yt-dlp"
+
+            # the AppImage's own parts: what runs, its name and icon for menus, and the notices
+            printf '%s\n' '#!/bin/sh' 'HERE="$(dirname "$(readlink -f "$0")")"' 'exec "$HERE/usr/bin/reel-mpv" "$@"' > "$ad/AppRun"
+            chmod +x "$ad/AppRun"
+            printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Reel' \
+              'Comment=A small video player that stays on top' 'Exec=reel-mpv %F' 'Icon=reel' 'Terminal=false' \
+              'Categories=AudioVideo;Video;Player;' \
+              'MimeType=video/mp4;video/x-matroska;video/webm;video/quicktime;video/x-msvideo;video/mpeg;video/ogg;audio/mpeg;audio/flac;audio/ogg;audio/x-wav;' \
+              > "$ad/reel.desktop"
+            cp docs/icon-256.png "$ad/reel.png" && cp docs/icon-256.png "$ad/.DirIcon"
+            cp LICENSE THIRD_PARTY_NOTICES.md "$ad/" && cp -r licenses "$ad/"
+
+            fetch "dl/runtime-$arch" "$APPIMAGE_RUNTIME_URL/runtime-$arch" "${!rt_sha}"
+            mksquashfs "$ad" "dl/app-$arch.squashfs" -root-owned -noappend -comp zstd -quiet
+            cat "dl/runtime-$arch" "dl/app-$arch.squashfs" > "out/Reel-linux-$arch.AppImage"
+            chmod +x "out/Reel-linux-$arch.AppImage"
+          done
+          ls -l out
+      - name: Test them
+        run: |
+          set -euo pipefail
+          for arch in x86_64 aarch64; do
+            echo "== $arch"
+            # mpv from the AppImage plays a test picture with no screen or speakers
+            "AppDir-$arch/usr/bin/mpv/AppRun" --no-config --vo=null --ao=null --msg-level=all=warn "av://lavfi:testsrc=duration=2"
+            # and the finished AppImage finds its own mpv and yt-dlp (extract-and-run: no FUSE on the runner)
+            "./out/Reel-linux-$arch.AppImage" --appimage-extract-and-run --check | tee check.txt
+            grep -q "mpv v" check.txt && grep -q "^yt-dlp: .*/usr/bin/mpv/yt-dlp" check.txt
+            "./out/Reel-linux-$arch.AppImage" --appimage-extract-and-run --help >/dev/null
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: linux-appimage
+          path: out/*
+
   windows:
     name: Windows (x86_64)
     runs-on: windows-latest
@@ -64,14 +164,39 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $bin = (swift build -c release --product reel-mpv --show-bin-path).Trim()
           New-Item -ItemType Directory -Force pkg, out | Out-Null
-          Copy-Item "$bin\reel-mpv.exe", LICENSE pkg\
+          Copy-Item "$bin\reel-mpv.exe", LICENSE, THIRD_PARTY_NOTICES.md pkg\
+          Copy-Item licenses pkg\licenses -Recurse
           # Swift's runtime and Foundation are DLLs on Windows: ship the ones from the runtime folder alongside.
           $runtime = Split-Path -Parent ((where.exe swiftCore.dll) | Select-Object -First 1)
           Copy-Item "$runtime\*.dll" pkg\
-          Compress-Archive -Path pkg\* -DestinationPath out\reel-mpv-windows-x86_64.zip
+      - name: Add mpv and yt-dlp
+        shell: pwsh
+        run: |
+          function Fetch($file, $url, $sha) {
+            Invoke-WebRequest -Uri $url -OutFile $file
+            if ((Get-FileHash $file -Algorithm SHA256).Hash -ne $sha) { throw "$file doesn't match its checksum" }
+          }
+          Fetch mpv.7z $env:MPV_WINDOWS_URL $env:MPV_WINDOWS_SHA256
+          7z x mpv.7z -ompv-unpacked -y | Out-Null
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force pkg\mpv | Out-Null
+          # mpv.exe (FFmpeg and the rest built in), the DLL it needs, and its fonts setup (mpv\mpv\fonts.conf)
+          Copy-Item mpv-unpacked\mpv.exe, mpv-unpacked\d3dcompiler_43.dll pkg\mpv\
+          Copy-Item mpv-unpacked\mpv pkg\mpv\mpv -Recurse
+          Fetch pkg\mpv\yt-dlp.exe "$env:YTDLP_URL/yt-dlp.exe" $env:YTDLP_WINDOWS_SHA256
+      - name: Test and zip
+        shell: pwsh
+        run: |
+          .\pkg\mpv\mpv.exe --no-config --vo=null --ao=null --msg-level=all=warn "av://lavfi:testsrc=duration=2"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .\pkg\reel-mpv.exe --help
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .\pkg\reel-mpv.exe --list
+          $check = .\pkg\reel-mpv.exe --check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $check
+          if (-not ($check -match 'mpv\\mpv\.exe') -or -not ($check -match 'mpv\\yt-dlp\.exe')) { throw "reel-mpv didn't pick its own mpv and yt-dlp" }
+          Compress-Archive -Path pkg\* -DestinationPath out\reel-mpv-windows-x86_64.zip
           Get-ChildItem out
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
@@ -81,7 +206,7 @@ jobs:
   attach:
     name: Attach to the release
     if: github.event_name == 'release'
-    needs: [linux, windows]
+    needs: [linux, appimage, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write

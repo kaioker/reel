@@ -108,8 +108,12 @@ extension MediaResolver {
         return items
     }
 
+    /// Where else yt-dlp might be, checked first (reel-mpv puts the one it found here: on PATH or in its download).
+    package static let otherYtDlp = Locked<String?>(initialState: nil)
+
     package static func findYtDlp() -> String? {
-        ["/opt/homebrew/bin/yt-dlp", "/usr/local/bin/yt-dlp", NSHomeDirectory() + "/.local/bin/yt-dlp"]
+        ([otherYtDlp.withLock { $0 }].compactMap { $0 }
+            + ["/opt/homebrew/bin/yt-dlp", "/usr/local/bin/yt-dlp", NSHomeDirectory() + "/.local/bin/yt-dlp"])
             .first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 

@@ -326,6 +326,23 @@ func nativePath(_ url: URL) -> String {
     url.withUnsafeFileSystemRepresentation { $0.map { String(cString: $0) } } ?? url.path
 }
 
+/// Where the Linux and Windows downloads keep their own mpv and yt-dlp: a folder named "mpv" beside reel-mpv.
+let bundledFolder: URL? = Bundle.main.executableURL.map {
+    $0.resolvingSymlinksInPath().deletingLastPathComponent().appendingPathComponent("mpv", isDirectory: true)
+}
+
+/// The first of these that's in the bundled folder and can be run.
+func bundledProgram(_ names: String...) -> String? {
+    guard let dir = bundledFolder else { return nil }
+    return names.lazy.map { nativePath(dir.appendingPathComponent($0)) }.first { FileManager.default.isExecutableFile(atPath: $0) }
+}
+
+/// yt-dlp: your own if it's installed (people who install it keep it up to date, and YouTube changes often),
+/// else the copy in the download.
+func ytDlpPath() -> String? {
+    findExecutable("yt-dlp") ?? bundledProgram("yt-dlp.exe", "yt-dlp")
+}
+
 /// A program on PATH (with .exe on Windows), or nil.
 func findExecutable(_ name: String) -> String? {
     let env = ProcessInfo.processInfo.environment

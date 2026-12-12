@@ -89,3 +89,32 @@ litigation is filed.
 The full GNU LGPL v2.1 (FFmpeg) is in `licenses/FFmpeg-LGPL-2.1.txt`; libvpx's license and patent grant are
 in `licenses/libvpx-LICENSE.txt` and `licenses/libvpx-PATENTS.txt`. Reel.app carries the same files in
 `Contents/Resources/licenses`.
+
+---
+
+# Third-party software in the Linux and Windows downloads
+
+The Linux AppImage (`Reel-linux-*.AppImage`) and the Windows zip (`reel-mpv-windows-x86_64.zip`) carry their own
+copies of **mpv** and **yt-dlp** in a folder named `mpv`, next to `reel-mpv`. They're separate programs that
+`reel-mpv` starts; nothing of theirs is linked into it. The plain Linux `.tar.gz` downloads carry neither and use
+the mpv installed on the system. The exact versions are pinned, with SHA-256 checksums, in
+[`.github/workflows/other-platforms.yml`](.github/workflows/other-platforms.yml).
+
+## mpv
+- Version 0.42.0, https://mpv.io. Source: https://github.com/mpv-player/mpv/tree/v0.42.0
+- License: GNU General Public License v2 or later (these builds include GPL parts). The full text is in
+  `licenses/mpv-LICENSE.GPL`; mpv's own `Copyright` file lists the few files under other licenses.
+- **Linux:** the portable "anylinux" AppImage of mpv by the pkgforge-dev project
+  (https://github.com/pkgforge-dev/mpv-AppImage, release `v0.42.0@2026-12-11_1797008334`), unpacked as is.
+  It carries the libraries mpv needs (FFmpeg, libass, libplacebo and others); its build recipe and sources are
+  in that repository.
+- **Windows:** shinchiro's build (https://github.com/shinchiro/mpv-winbuild-cmake, release `20261210`, mpv at
+  commit `afd386480c`), the one mpv's website links to. It's a single `mpv.exe` with FFmpeg and its other
+  libraries built in; the recipe that builds it from source is in that repository.
+
+## yt-dlp
+- Version 2026.12.06, https://github.com/yt-dlp/yt-dlp (the project's own standalone builds: `yt-dlp.exe`,
+  `yt-dlp_linux`, `yt-dlp_linux_aarch64`)
+- License: The Unlicense (public domain). The standalone builds include Python and other components under
+  their own licenses, listed in yt-dlp's `THIRD_PARTY_LICENSES.txt`.
+- If you have your own yt-dlp installed, `reel-mpv` uses that instead (people who install it keep it up to date).
