@@ -38,7 +38,9 @@ let package = Package(
             ])]
         ),
         // Reel for Linux and Windows, first version: ReelCore with mpv doing the playing (see Sources/ReelMPV).
-        .executableTarget(name: "reel-mpv", dependencies: ["ReelCore"], path: "Sources/ReelMPV"),
+        // reel.lua, the script that runs inside mpv, is built into the program (no files to keep beside it).
+        .executableTarget(name: "reel-mpv", dependencies: ["ReelCore"], path: "Sources/ReelMPV",
+                          resources: [.embedInCode("reel.lua")], swiftSettings: testing),
         // Unit tests for the pure logic (scripts/test.sh also runs the app's built-in scenarios)
         .testTarget(
             name: "ReelTests",

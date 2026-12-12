@@ -1,8 +1,13 @@
-// Reel for Linux and Windows (first version): Reel's shared code — your playlists and the .reel format, links to
-// YouTube, X, Bilibili, streams and lists — with mpv (https://mpv.io) doing the playing, in a small borderless window
-// that stays on top. Everything except the playing itself is the same code the Mac app runs, so the versions
-// stay in step: a fix to how a link or a playlist is read lands in all of them.
+// Reel for Linux and Windows: Reel's shared code — your playlists and the .reel format, links to YouTube, X,
+// Bilibili, streams and lists — with mpv (https://mpv.io) doing the playing, in a small borderless window that
+// stays on top. Everything except the playing itself is the same code the Mac app runs, so the versions stay in
+// step: a fix to how a link or a playlist is read lands in all of them.
 //
+// How it fits together: reel-mpv starts mpv with Reel's script (reel.lua, built into this program). The script
+// gives mpv Reel's keys, a playlist panel, pasting and dropping; whenever it needs your playlists or a link read,
+// it runs `reel-mpv --json …` (Backend.swift), which does that with ReelCore and answers in JSON.
+//
+//   reel-mpv                                                 carry on where you left off
 //   reel-mpv [file | link | list.m3u | playlist.reel] ...    play these
 //   reel-mpv --playlist "Dance Night"                        play one of your playlists
 //   reel-mpv --list                                          your playlists
@@ -13,10 +18,15 @@ import ReelCore
 let usage = """
     Reel — a small video player that stays on top (playing through mpv)
 
+      reel-mpv                                            carry on where you left off
       reel-mpv [file | link | list | playlist.reel] ...   play these, in order
       reel-mpv --playlist NAME                            play one of your playlists
       reel-mpv --list                                     show your playlists
       reel-mpv --print ...                                show what would play, without playing
+
+    While it plays: Space play/pause · ← → 10 s · ↑ ↓ or Ctrl+← → track · Ctrl+↑ ↓ playlist ·
+    Tab playlist panel · Ctrl+V paste links or files · L loop · S shuffle · M mute · F full screen ·
+    [ ] = speed · , . frame step · V subtitles. Drop files or links on the window to add them.
 
     """
 
@@ -27,127 +37,115 @@ func fail(_ message: String) -> Never {
 
 /// mpv itself: REEL_MPV if set, else the first `mpv` (`mpv.exe`) on PATH.
 func findMPV() -> String? {
-    let env = ProcessInfo.processInfo.environment
-    if let chosen = env["REEL_MPV"], FileManager.default.isExecutableFile(atPath: chosen) { return chosen }
-    #if os(Windows)
-    let (name, separator) = ("mpv.exe", ";" as Character)
-    #else
-    let (name, separator) = ("mpv", ":" as Character)
-    #endif
-    for dir in (env["PATH"] ?? env["Path"] ?? "").split(separator: separator) {
-        let path = URL(fileURLWithPath: String(dir)).appendingPathComponent(name).path
-        if FileManager.default.isExecutableFile(atPath: path) { return path }
-    }
-    return nil
+    if let chosen = ProcessInfo.processInfo.environment["REEL_MPV"], FileManager.default.isExecutableFile(atPath: chosen) { return chosen }
+    return findExecutable("mpv")
 }
 
-/// What mpv is handed for a track, and anything that has to go with it. Links that only last a while (X, Bilibili)
-/// are looked up now, the same way the Mac app does just before playing them; YouTube goes to mpv as the watch
-/// link, which mpv plays with yt-dlp.
-struct Entry {
-    var location: String
-    var title: String
-    var headers: [String: String] = [:]
-    var level: Double = 0
-    var loop = false
-}
-
-func entry(for track: Track) async -> Entry? {
-    var e = Entry(location: "", title: track.displayName, level: track.level, loop: track.loop)
-    switch track.kind {
-    case .local:
-        guard let url = track.url, FileManager.default.fileExists(atPath: url.path) else { return nil }
-        e.location = url.path
-    case .remote, .youtube:
-        guard let url = track.url else { return nil }
-        e.location = url.absoluteString
-    case .twitter:
-        guard let url = await MediaResolver.xVideo(track.source) else { return nil }
-        e.location = url.absoluteString
-    case .bilibili:
-        guard let url = await MediaResolver.bilibiliStream(track.source) else { return nil }
-        e.location = url.absoluteString
-        e.headers = ["User-Agent": MediaResolver.browserUA, "Referer": "https://www.bilibili.com/"]
-    }
-    return e
-}
-
-/// The tracks named on the command line, read exactly as the Mac app reads a drop or a paste.
+/// The tracks named on the command line, read exactly as the Mac app reads a drop or a paste (a .reel file plays
+/// its tracks without being added to your playlists, as on the Mac).
 func tracks(for arguments: [String]) async -> [Track] {
-    var files: [URL] = [], all: [Track] = []
-    func flushFiles() { if !files.isEmpty { all += MediaResolver.tracks(forFiles: files); files = [] } }
+    var all: [Track] = []
     for arg in arguments {
-        if arg.contains("://") || arg.hasPrefix("www.") {
-            flushFiles()
-            all += await MediaResolver.tracks(forText: arg)
+        let url = URL(fileURLWithPath: (arg as NSString).expandingTildeInPath)
+        if !arg.contains("://"), url.pathExtension.lowercased() == "reel", let (_, list) = PlaylistFile.readNamed(url) {
+            all += list
         } else {
-            files.append(URL(fileURLWithPath: arg))
+            all += await Backend.tracks(forInput: arg)
         }
     }
-    flushFiles()
     return all.filter(\.isPlayableInSequence)
 }
 
-func mpvArguments(for entries: [Entry]) -> [String] {
-    var args = [
-        "--ontop", "--no-border", "--title=Reel", "--force-window=immediate", "--keep-open=no",
-        "--autofit=640x360", "--geometry=-24-72", "--snap-window", "--idle=no", "--msg-level=all=warn",
-    ]
-    for e in entries {
-        // Per-track settings go in a --{ … --} group, so they apply to that track alone.
-        var own: [String] = []
-        if !e.headers.isEmpty {
-            own.append("--http-header-fields=" + e.headers.map { "\($0.key): \($0.value)" }.sorted().joined(separator: ","))
-        }
-        if e.level != 0 { own.append("--af=lavfi=[volume=\(TrackLevel.clamp(e.level))dB]") }
-        if e.loop { own.append("--loop-file=inf") }
-        own.append("--force-media-title=\(e.title)")
-        args += ["--{"] + own + [e.location, "--}"]
+// MARK: The session the script starts with
+
+struct Session: Encodable {
+    struct Info: Encodable { var id: String; var name: String }
+    /// The playlist playing, or nil for things opened on their own (played through once, not added anywhere).
+    var playlist: Info?
+    var tracks: [Backend.TrackInfo]
+    var start: Int
+    var startTime: Double?
+    var paused: Bool
+}
+
+func session(for p: Playlist, start: Int, at time: Double? = nil, paused: Bool) -> Session {
+    let state = State.load()
+    let start = p.tracks.indices.contains(start) ? start : (p.tracks.firstIndex(where: \.isPlayableInSequence) ?? 0)
+    return Session(playlist: .init(id: p.id.uuidString, name: p.name), tracks: p.tracks.map { Backend.TrackInfo($0, state: state) },
+                   start: start, startTime: time, paused: paused)
+}
+
+/// No arguments: back where you left off (that track, that spot, paused, as the Mac app reopens), else the
+/// playlist you used last, else your first one.
+func resumeSession() -> Session {
+    let state = State.load(), lib = Library.shared
+    if let r = state.resume, let p = lib.playlist(r.playlist), !p.isUnsaved, let i = p.tracks.firstIndex(where: { $0.id == r.track }) {
+        return session(for: p, start: i, at: r.time > 1 ? r.time : nil, paused: true)
     }
-    return args
+    let saved = Backend.savedPlaylists
+    let p = state.lastPlaylist.flatMap { id in saved.first { $0.id == id } } ?? saved.first { !$0.tracks.isEmpty } ?? saved.first
+    guard let p else { fail("couldn't read your playlists") }
+    return session(for: p, start: p.tracks.firstIndex(where: \.isPlayableInSequence) ?? 0, paused: true)
+}
+
+func mpvArguments(script: String) -> [String] {
+    [
+        "--ontop", "--no-border", "--title=Reel", "--force-window=immediate", "--idle=yes", "--keep-open=no",
+        "--autofit=640x360", "--geometry=-24-72", "--snap-window", "--msg-level=all=warn",
+        // drops are added to the playlist (Reel's script reads them), never replace it
+        "--drag-and-drop=append",
+        // Reel's panel says where to paste and drop when there's nothing to play, instead of mpv's logo
+        "--script-opts=osc-idlescreen=no",
+        "--script=" + script,
+    ]
 }
 
 // MARK: Running
 
 var arguments = Array(CommandLine.arguments.dropFirst())
+
+if arguments.first == "--json" {
+    await Backend.run(Array(arguments.dropFirst()))
+}
+
 let printOnly = arguments.contains("--print")
 arguments.removeAll { $0 == "--print" }
 
-if arguments.isEmpty || arguments.contains("--help") || arguments.contains("-h") {
+if arguments.contains("--help") || arguments.contains("-h") {
     print(usage, terminator: "")
-    exit(arguments.isEmpty ? 1 : 0)
+    exit(0)
 }
 
 if arguments == ["--list"] {
-    let lists = Library.shared.playlists.filter { !$0.isUnsaved }
+    let lists = Backend.savedPlaylists
     if lists.isEmpty { print("No playlists yet (\(Library.folder?.path ?? "no library folder")).") }
     for p in lists { print("\(p.name)  (\(p.tracks.count) track\(p.tracks.count == 1 ? "" : "s"))") }
     exit(0)
 }
 
-var chosen: [Track]
+Backend.settleLibrary()
+var start: Session
 if let i = arguments.firstIndex(of: "--playlist") {
     guard i + 1 < arguments.count else { fail("--playlist needs a name") }
     let name = arguments[i + 1]
-    guard let list = Library.shared.playlists.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame })
+    guard let list = Backend.savedPlaylists.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame })
     else { fail("no playlist called “\(name)” (see --list)") }
-    chosen = list.tracks.filter(\.isPlayableInSequence)
+    start = session(for: list, start: list.tracks.firstIndex(where: \.isPlayableInSequence) ?? 0, paused: false)
+} else if arguments.isEmpty {
+    if printOnly { print(usage, terminator: ""); exit(1) }
+    start = resumeSession()
 } else {
-    chosen = await tracks(for: arguments)
+    let chosen = await tracks(for: arguments)
+    guard !chosen.isEmpty else { fail("nothing playable there") }
+    let state = State.load()
+    start = Session(playlist: nil, tracks: chosen.map { Backend.TrackInfo($0, state: state) }, start: 0, startTime: nil, paused: false)
 }
-guard !chosen.isEmpty else { fail("nothing playable there") }
-
-var entries: [Entry] = []
-for t in chosen {
-    if let e = await entry(for: t) { entries.append(e) }
-    else { FileHandle.standardError.write(Data("reel-mpv: skipping “\(t.displayName)” (couldn't be reached)\n".utf8)) }
-}
-guard !entries.isEmpty else { fail("none of it could be reached") }
 
 if printOnly {
-    for (n, e) in entries.enumerated() {
-        let extras = [e.level != 0 ? TrackLevel.label(e.level) : nil, e.loop ? "loops" : nil].compactMap { $0 }
-        print("\(n + 1). \(e.title)\(extras.isEmpty ? "" : "  [\(extras.joined(separator: ", "))]")\n   \(e.location)")
+    for (n, t) in start.tracks.enumerated() {
+        let location = t.resolve ? (await Backend.resolve(kind: TrackKind(rawValue: t.kind) ?? .remote, source: t.source).location) : t.location
+        let extras = [t.level != 0 ? TrackLevel.label(t.level) : nil, t.loop ? "loops" : nil, t.skip ? "skipped" : nil].compactMap { $0 }
+        print("\(n + 1). \(t.title)\(extras.isEmpty ? "" : "  [\(extras.joined(separator: ", "))]")\n   \(location ?? "(couldn't be reached)")")
     }
     exit(0)
 }
@@ -155,9 +153,28 @@ if printOnly {
 guard let mpv = findMPV() else {
     fail("mpv isn't installed. Get it from https://mpv.io/installation/ (or set REEL_MPV to where it is).")
 }
+guard let me = Bundle.main.executablePath else { fail("couldn't tell where reel-mpv is") }
+
+// The script and the session, in files of their own for this run (removed when mpv closes).
+let work = FileManager.default.temporaryDirectory.appendingPathComponent("reel-mpv-\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
+try? FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+let scriptFile = work.appendingPathComponent("reel.lua"), sessionFile = work.appendingPathComponent("session.json")
+do {
+    try Data(PackageResources.reel_lua).write(to: scriptFile)
+    let enc = JSONEncoder()
+    enc.outputFormatting = [.withoutEscapingSlashes]
+    try enc.encode(start).write(to: sessionFile)
+} catch { fail("couldn't prepare mpv: \(error.localizedDescription)") }
+
 let player = Process()
 player.executableURL = URL(fileURLWithPath: mpv)
-player.arguments = mpvArguments(for: entries)
+// Test builds: REEL_MPV_EXTRA adds mpv options, one per line (the tests give mpv a control socket and logging).
+player.arguments = mpvArguments(script: scriptFile.path) + (TestEnv["REEL_MPV_EXTRA"]?.split(separator: "\n").map(String.init) ?? [])
+var environment = ProcessInfo.processInfo.environment
+environment["REEL_MPV_EXE"] = me
+environment["REEL_MPV_SESSION"] = sessionFile.path
+player.environment = environment
 do { try player.run() } catch { fail("couldn't start mpv: \(error.localizedDescription)") }
 player.waitUntilExit()
+try? FileManager.default.removeItem(at: work)
 exit(player.terminationStatus)

@@ -26,8 +26,8 @@ Each platform adds a thin shell on top:
   uses it as if it were part of the app. Mac-only extensions of shared types live here too:
   `Letterbox+Frames.swift` (reading macOS video frames), `TrackLevel+Mac.swift` (macOS's audio tap),
   `ReelFileType.swift` (the `.reel` file type) and the hover-hotkeys setting.
-- **Linux and Windows** (`Sources/ReelMPV`): `reel-mpv`, a command-line player that uses ReelCore to work out
-  what to play and hands playback to [mpv](https://mpv.io).
+- **Linux and Windows** (`Sources/ReelMPV`): `reel-mpv`, which plays through [mpv](https://mpv.io) with Reel's own
+  script running inside it. See "How reel-mpv drives mpv" below.
 
 **Why this keeps the versions in step:** a fix to how a playlist is saved or a link is read is made once, in
 ReelCore, and every version gets it in the next release. Only screens, playback and system integration are
@@ -36,6 +36,36 @@ written per platform.
 **Rule of thumb for new code:** if it doesn't need a window, a player or a system service, it belongs in
 ReelCore and must build with Foundation alone. Apple-only APIs there go behind `#if canImport(…)` with a fallback
 (see `MediaResolver.isMedia` for UTType, and `MediaResolver.get` for streaming downloads).
+
+## How reel-mpv drives mpv
+
+`reel-mpv` starts mpv with **`reel.lua`**, a script built into the `reel-mpv` program (`Sources/ReelMPV/reel.lua`,
+embedded with SwiftPM's `embedInCode`, so the download is still one file). The script does what has to happen while
+you watch: Reel's keys, the playlist panel, pasting and dropping, and noticing track changes and where you are.
+Whenever it needs your playlists or a link read, it runs **`reel-mpv --json <command>`** (`Backend.swift`), which
+does that with ReelCore and answers with one line of JSON:
+
+| Command | What it does |
+| --- | --- |
+| `playlists`, `playlist <id>` | Your saved playlists, and one playlist's tracks |
+| `resolve <kind> <source>` | The video behind an X or Bilibili post, just before it plays (those links expire) |
+| `add <playlist> <position> <text>` | Reads pasted or dropped text (files, folders, any link Reel reads) and adds it |
+| `record <json>` | Where you are: the spot to reopen at, a long video's place, a track's length or that it's live |
+| `edit <json>` | Loop, track volume, rename, move, remove; new, renamed or deleted playlists |
+| `clipboard` | The clipboard's text, for mpv older than 0.40 |
+
+So every change goes through the same code as the Mac app and lands in the same `.reel` files. What isn't part of a
+playlist (where you left off, places in long videos) goes in a small `state.json`: `~/.config/reel/` on Linux,
+`%APPDATA%\Reel\` on Windows.
+
+**Why commands rather than mpv's socket (JSON IPC):** on Windows mpv's socket is a named pipe, and Foundation can't
+read and write one at the same time without hand-written Win32 code. mpv runs a program the same way on Linux,
+Windows and macOS, so there's one path, and it can be tested on a Mac. Each command takes a few milliseconds and runs
+only when something happens (plus every 10 seconds while playing, to save the spot).
+
+**Testing:** `scripts/test-mpv.sh` runs the commands, then mpv itself with the script, driven over a test-only control
+socket: keys, the panel, paste, drop, switching playlists, reopening where you left off. It needs mpv and ffmpeg
+from Homebrew and uses its own test playlists.
 
 ## How the versions are built
 
@@ -66,32 +96,39 @@ The workflow's actions are pinned to commit hashes. Update them deliberately, no
 
 ## What `reel-mpv` does today
 
-- Plays files, links and lists, in order: `reel-mpv clip.mkv "https://x.com/…/status/…" list.m3u`
-- Plays one of your playlists by name (`--playlist NAME`), lists them (`--list`), or shows what would play (`--print`)
-- Reads the same links the Mac app does: YouTube (through mpv and yt-dlp), X, Bilibili, streams, M3U/PLS
-- Keeps each track's volume level and loop setting
-- Opens a small borderless window that stays on top. mpv provides the rest: nearly every format, subtitles,
-  hardware decoding, keyboard seeking and volume, dragging the window
+- **Starts where you left off:** with nothing on the command line it reopens the playlist, track and spot you were
+  at, paused, as the Mac app does. `--playlist NAME` plays one of your playlists; files, links and lists play once on
+  their own (`reel-mpv clip.mkv "https://x.com/…/status/…" list.m3u`). `--list` and `--print` are still there.
+- **Reel's keys:** Space · ← → exactly 10 s · ↑ ↓ or Ctrl+← → previous / next track · Ctrl+↑ ↓ previous / next
+  playlist · L loop · S shuffle · M mute · F full screen · [ ] = speed · , . frame step · V subtitles · the wheel
+  for volume, Shift+wheel to seek. (Ctrl where the Mac uses ⌘; on a Mac mpv, ⌘ works too.)
+- **A playlist panel** (Tab): the playlist's tracks with the playing one, loops, track volumes and skipped tracks
+  marked; click or Enter to play, Shift+↑ ↓ to move, Del to remove, F2 to rename a track, Shift+F2 the playlist,
+  Ctrl+N for a new playlist. Changes are saved as you make them.
+- **Pasting and dropping** (Ctrl+V, or drop on the window): read by ReelCore, so X, Bilibili, YouTube playlists,
+  streams and folders work as on the Mac, and added to the playlist (at the row under the pointer when the panel is
+  open). Things opened on their own stay out of your playlists.
+- **Saving as you go:** where you are, long videos' places, loops, track lengths and live streams, written back to
+  the same `.reel` files the Mac app uses.
+- **Per track:** its volume level, loop, and title; X and Bilibili looked up just before they play.
+- mpv provides the rest: nearly every format, subtitles, hardware decoding, its on-screen controls, a small
+  borderless window that stays on top and can be dragged.
 
-What's been checked: it builds on GitHub for all three targets without errors, and on GitHub's Linux and Windows
-machines it starts, reads the library and lists playlists. Resolving X, YouTube, files and playlists was checked
-on a Mac. **It hasn't yet been used to play video on a real Linux or Windows PC.**
+What's been checked: everything above except renaming (F2, Shift+F2) and Ctrl+N, on a Mac with mpv 0.42, by
+`scripts/test-mpv.sh` (24 checks). **It hasn't yet been used on a real Linux or Windows PC**, and the script is
+written for mpv 0.37 and later (Ubuntu 24.04's version) but has only been run on 0.42.
 
 ## What's missing compared with the Mac app
 
 **Playlists and the library**
-- [ ] A playlist panel: create, rename, reorder, search, sort and delete playlists and tracks
-- [ ] Saving and exporting `.reel` files
-- [ ] Writing back: resume positions, the last track played, track volume and loop changes
-
-**Adding things**
-- [ ] Pasting links
-- [ ] Drag and drop that goes through Reel's link handling (mpv's own drop handling skips it, so dropped X or Bilibili links don't work)
+- [ ] Deleting, reordering and searching playlists, sorting tracks, and undo
+- [ ] Saving and exporting `.reel` files, and keeping tracks that were opened on their own as a playlist
+- [ ] Marking tracks as skipped (they're shown struck through and passed over, but can't be changed yet)
 
 **Controls**
-- [ ] Reel's hover controls, gestures and hover hotkeys
-- [ ] Reel's keyboard shortcuts (mpv's own keys work instead)
-- [ ] The track volume menu and the cut-black-bars toggle
+- [ ] Reel's hover controls and gestures (mpv's own on-screen controls are used instead), and hover hotkeys
+- [ ] Changing a track's volume (it's applied and shown, but there's no control for it yet) and the cut-black-bars toggle
+- [ ] Shuffle and volume aren't remembered between runs
 
 **Window and picture**
 - [ ] Black-bar cutting (the logic is in ReelCore; it needs frames from mpv)
@@ -111,11 +148,10 @@ on a Mac. **It hasn't yet been used to play video on a real Linux or Windows PC.
 
 ## The plan
 
-1. **Reel drives mpv while it plays.** mpv can be controlled over a local connection (its JSON IPC). `reel-mpv`
-   stays running beside it so ReelCore stays in charge: it saves positions and track changes, handles adds and
-   pastes, and can feed frames to the black-bar tracker. A small mpv script draws Reel's controls and playlist
-   panel inside the video window. One piece of code serves both Linux and Windows, and gets most of the way to
-   feeling like Reel.
+1. **Reel drives mpv while it plays** — *under way.* Done: the script inside mpv with Reel's keys, the playlist
+   panel, paste and drop, and everything saved back through ReelCore (see "How reel-mpv drives mpv"). Next: trying
+   it on real Linux and Windows machines, the remaining panel features above, and black-bar cutting (mpv's
+   `cropdetect` filter can report the bars; ReelCore's `Letterbox` decides when to cut).
 2. **Packaging.** mpv bundled on Windows, an AppImage or Flatpak on Linux, file associations, and signed
    automatic updates using the same release key as the Mac.
 3. **Fully native apps, if wanted.** A GTK window on Linux and a native Windows app, each with mpv built in

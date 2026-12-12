@@ -1,0 +1,118 @@
+#!/bin/zsh
+# Tests reel-mpv (Reel for Linux and Windows) on this Mac with a real mpv: the backend commands its script uses,
+# then mpv itself, driven through a control socket — Reel's keys, the playlist panel, paste, drop, switching
+# playlists, and reopening where you left off. Uses its own test playlists, never yours. About 30 seconds.
+#
+#   scripts/test-mpv.sh            needs mpv (brew install mpv) and Homebrew's ffmpeg for the test clips
+#
+# An mpv window opens at the bottom right while it runs (muted).
+setopt null_glob
+cd "$(dirname "$0")/.."
+command -v mpv >/dev/null || { echo "mpv isn't installed (brew install mpv)"; exit 1; }
+command -v ffmpeg >/dev/null || { echo "ffmpeg isn't installed (brew install ffmpeg)"; exit 1; }
+
+W="${TMPDIR:-/tmp}/reel-mpv-tests"
+rm -rf "$W"; mkdir -p "$W/clips"
+REEL_TESTING=1 swift build -c release --build-path .build/testing --product reel-mpv 2>&1 | tail -1
+B=$PWD/.build/testing/release/reel-mpv
+for n in alpha bravo charlie; do
+  ffmpeg -loglevel error -y -f lavfi -i testsrc=size=320x180:rate=30:duration=30 -f lavfi -i anullsrc=r=44100:cl=stereo -t 30 -c:v libx264 -c:a aac "$W/clips/$n.mp4"
+done
+ffmpeg -loglevel error -y -f lavfi -i testsrc2=size=320x180:rate=10:duration=700 -f lavfi -i anullsrc=r=44100:cl=stereo -t 700 -c:v libx264 -b:v 50k -c:a aac "$W/clips/long.mp4"
+
+export REEL_LIBRARY=$W/lib REEL_STATE=$W/state.json
+export REEL_MPV_EXTRA="--input-ipc-server=$W/mpv.sock
+--msg-level=all=warn,reel=info
+--mute=yes"
+FAILS=0
+check() {   # name, got, want
+  if [[ "$2" == "$3" ]]; then print -P "  %F{green}✓%f $1"; else print -P "  %F{red}✗%f $1: got “$2”, want “$3”"; FAILS=$((FAILS + 1)); fi
+}
+json() { python3 -c "import json,sys; d=json.load(sys.stdin); print($1)"; }
+# mpv's control socket: each argument is a JSON command, or sleep:SECONDS; prints each reply's data
+ctl() {
+  python3 - "$W/mpv.sock" "$@" <<'EOF'
+import json, socket, sys, time
+s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.settimeout(5); buf = b""
+for i, a in enumerate(sys.argv[2:]):
+    if a.startswith("sleep:"): time.sleep(float(a[6:])); continue
+    s.sendall(json.dumps({"command": json.loads(a), "request_id": i}).encode() + b"\n")
+    while True:
+        while b"\n" not in buf: buf += s.recv(65536)
+        line, buf = buf.split(b"\n", 1); m = json.loads(line)
+        if m.get("request_id") == i:
+            d = m.get("data")
+            if d is not None: print(d if isinstance(d, str) else json.dumps(d))
+            break
+EOF
+}
+start() { rm -f "$W/mpv.sock"; ("$B" "$@" > "$W/mpv.log" 2>&1 &); for i in {1..50}; do [[ -S $W/mpv.sock ]] && break; sleep 0.1; done; sleep 1; }
+state() { ctl '["script-message-to","reel","reel-state"]' sleep:0.3; grep REEL-STATE "$W/mpv.log" | tail -1 | sed 's/.*REEL-STATE //'; }
+titles() { "$B" --json playlist "$P" | json '" | ".join(t["title"] for t in d["tracks"])'; }
+
+print -P "%BBackend%b"
+P=$("$B" --json playlists | json 'd["playlists"][0]["id"]')
+check "the first playlist keeps its id between runs" "$("$B" --json playlists | json 'd["playlists"][0]["id"]')" "$P"
+"$B" --json add "$P" -1 "$W/clips/alpha.mp4
+$W/clips/bravo.mp4" >/dev/null
+"$B" --json add "$P" 1 "$W/clips/charlie.mp4" >/dev/null
+"$B" --json add "$P" -1 "$W/clips/long.mp4" >/dev/null
+check "add, in order and at a position" "$(titles)" "alpha | charlie | bravo | long"
+id() { "$B" --json playlist "$P" | json "{t['title']: t['id'] for t in d['tracks']}['$1']"; }
+A=$(id alpha); L=$(id long)
+"$B" --json edit "{\"op\":\"loop\",\"track\":\"$A\",\"value\":true}" >/dev/null
+"$B" --json edit "{\"op\":\"level\",\"track\":\"$A\",\"level\":-6}" >/dev/null
+"$B" --json edit "{\"op\":\"rename-track\",\"track\":\"$A\",\"name\":\"Alpha\"}" >/dev/null
+check "loop, level and name saved" "$("$B" --json playlist "$P" | json 'd["tracks"][0]["title"], d["tracks"][0]["loop"], d["tracks"][0]["level"]')" "Alpha True -6"
+LS=$("$B" --json playlist "$P" | json 'd["tracks"][3]["source"]')
+"$B" --json record "{\"playlist\":\"$P\",\"track\":\"$L\",\"source\":\"$LS\",\"time\":123.4,\"duration\":700}" >/dev/null
+check "a long video's place and length" "$("$B" --json playlist "$P" | json 'd["tracks"][3]["resume"], d["tracks"][3]["duration"]')" "123.4 700"
+"$B" --json edit '{"op":"new-playlist","name":"Second"}' >/dev/null
+check "new playlist" "$("$B" --json playlists | json '[p["name"] for p in d["playlists"]]')" "['Playlist 1', 'Second']"
+
+print -P "\n%Bmpv%b"
+start
+check "reopens where you left off, paused" "$(ctl '["get_property","media-title"]' '["get_property","time-pos"]' '["get_property","pause"]' | tr '\n' ' ')" "long 123.4 true "
+ctl '["keypress","SPACE"]' '["keypress","RIGHT"]' sleep:0.5 >/dev/null
+check "Space plays, → skips exactly 10 s" "$(ctl '["get_property","pause"]' '["get_property","time-pos"]' | tr '\n' ' ' | sed -E 's/ ([0-9]+)\.[0-9]+ / \1 /')" "false 133 "
+ctl '["keypress","Ctrl+RIGHT"]' sleep:1 >/dev/null
+check "Ctrl+→ next track, round to the first" "$(ctl '["get_property","media-title"]')" "Alpha"
+check "its own volume and loop" "$(ctl '["get_property","af"]' '["get_property","loop-file"]' | tr '\n' ' ')" '[{"name": "lavfi", "enabled": true, "params": {"graph": "volume=-6.00dB"}}] inf '
+ctl '["keypress","DOWN"]' sleep:1 >/dev/null
+check "↓ next track" "$(ctl '["get_property","media-title"]')" "charlie"
+ctl '["keypress","l"]' sleep:0.5 >/dev/null
+check "L loops it, and it's saved" "$("$B" --json playlist "$P" | json 'd["tracks"][1]["loop"]')" "True"
+ctl '["keypress","]"]' sleep:0.3 >/dev/null; check "] faster" "$(ctl '["get_property","speed"]')" "1.25"
+ctl '["keypress","="]' sleep:0.3 >/dev/null; check "= normal speed" "$(ctl '["get_property","speed"]')" "1.0"
+ctl '["keypress","TAB"]' '["keypress","Shift+DOWN"]' sleep:0.8 >/dev/null
+check "panel: Shift+↓ moves the track, and it's saved" "$(titles)" "Alpha | bravo | charlie | long"
+ctl '["keypress","UP"]' '["keypress","DEL"]' sleep:0.8 >/dev/null
+check "panel: Del removes, and it's saved" "$(titles)" "Alpha | charlie | long"
+printf '%s' "$W/clips/bravo.mp4" | pbcopy
+ctl '["keypress","Ctrl+v"]' sleep:1.5 >/dev/null
+check "Ctrl+V pastes into the playlist" "$(titles)" "Alpha | charlie | long | bravo"
+ctl "[\"loadfile\",\"$W/clips/alpha.mp4\",\"append\"]" sleep:1.5 >/dev/null
+check "a drop is read by Reel and saved" "$(titles)" "Alpha | charlie | long | bravo | alpha"
+check "mpv's list matches" "$(ctl '["get_property","playlist-count"]')" "5"
+ctl '["keypress","Ctrl+DOWN"]' sleep:1.2 >/dev/null
+check "Ctrl+↓ next playlist" "$(state | sed 's/ tracks=.*//')" "playlist=Second"
+ctl '["keypress","Ctrl+UP"]' sleep:1.2 >/dev/null
+check "Ctrl+↑ back" "$(state | sed 's/ shuffled=.*//')" "playlist=Playlist 1 tracks=*Alpha | charlie | long | bravo | alpha"
+ctl '["keypress","ESC"]' '["keypress","Ctrl+RIGHT"]' '["keypress","Ctrl+RIGHT"]' sleep:1.2 '["seek",300,"absolute"]' sleep:0.5 '["keypress","q"]' >/dev/null 2>&1; sleep 1.5
+check "quitting saves the spot" "$(json 'round(d["resume"]["time"])' < "$W/state.json")" "300"
+start
+check "and reopens there" "$(ctl '["get_property","media-title"]' '["get_property","time-pos"]' | tr '\n' ' ' | sed -E 's/ ([0-9]+)\.[0-9]+ / \1 /')" "long 300 "
+ctl '["keypress","q"]' >/dev/null 2>&1; sleep 1
+
+print -P "\n%BOpened on their own%b"
+before=$(md5 -q "$W/lib/Playlist 1.reel")
+start "$W/clips/bravo.mp4" "$W/clips/charlie.mp4"
+printf '%s' "$W/clips/alpha.mp4" | pbcopy
+ctl '["keypress","Ctrl+v"]' sleep:1.5 >/dev/null
+check "play through once, pasting adds to this run only" "$(ctl '["get_property","loop-playlist"]'; state | sed 's/ shuffled=.*//')" "false
+playlist=- tracks=*bravo | charlie | alpha"
+ctl '["keypress","q"]' >/dev/null 2>&1; sleep 1
+check "your playlists untouched" "$(md5 -q "$W/lib/Playlist 1.reel")" "$before"
+
+echo
+[[ $FAILS == 0 ]] && print -P "%F{green}all reel-mpv checks pass%f" || { print -P "%F{red}$FAILS failed%f (mpv's log: $W/mpv.log)"; exit 1; }
