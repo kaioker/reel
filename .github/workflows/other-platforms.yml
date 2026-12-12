@@ -104,6 +104,8 @@ jobs:
             ARCH=${arch^^}
             mpv_sha=MPV_LINUX_${ARCH}_SHA256; yt_sha=YTDLP_LINUX_${ARCH}_SHA256; rt_sha=APPIMAGE_RUNTIME_${ARCH}_SHA256
             yt_name=yt-dlp_linux; [ "$arch" = aarch64 ] && yt_name=yt-dlp_linux_aarch64
+            # AppImages mark their ELF header ("AI"), which keeps the system from handing them to qemu by itself
+            run=""; [ "$arch" = aarch64 ] && run=qemu-aarch64-static
             ad="$PWD/AppDir-$arch"
             rm -rf "$ad" && mkdir -p "$ad/usr/bin"
             tar -xzf "built/reel-mpv-linux-$arch.tar.gz" -C "$ad/usr/bin" ./reel-mpv
@@ -112,7 +114,7 @@ jobs:
             fetch "dl/mpv-$arch.AppImage" "$MPV_LINUX_URL/$MPV_LINUX_NAME-$arch.AppImage" "${!mpv_sha}"
             chmod +x "dl/mpv-$arch.AppImage"
             rm -rf unpack && mkdir unpack
-            (cd unpack && "../dl/mpv-$arch.AppImage" --appimage-extract >/dev/null)
+            (cd unpack && $run "../dl/mpv-$arch.AppImage" --appimage-extract >/dev/null)
             mv "$(find unpack -mindepth 1 -maxdepth 1 -type d | head -1)" "$ad/usr/bin/mpv"
             fetch "$ad/usr/bin/mpv/yt-dlp" "$YTDLP_URL/$yt_name" "${!yt_sha}"
             chmod +x "$ad/usr/bin/mpv/yt-dlp"
@@ -139,12 +141,13 @@ jobs:
           set -euo pipefail
           for arch in x86_64 aarch64; do
             echo "== $arch"
+            run=""; [ "$arch" = aarch64 ] && run=qemu-aarch64-static  # see "Make the AppImages"
             # mpv from the AppImage plays a test picture with no screen or speakers
             "AppDir-$arch/usr/bin/mpv/AppRun" --no-config --vo=null --ao=null --msg-level=all=warn "av://lavfi:testsrc=duration=2"
             # and the finished AppImage finds its own mpv and yt-dlp (extract-and-run: no FUSE on the runner)
-            "./out/Reel-linux-$arch.AppImage" --appimage-extract-and-run --check | tee check.txt
+            $run "./out/Reel-linux-$arch.AppImage" --appimage-extract-and-run --check | tee check.txt
             grep -q "mpv v" check.txt && grep -q "^yt-dlp: .*/usr/bin/mpv/yt-dlp" check.txt
-            "./out/Reel-linux-$arch.AppImage" --appimage-extract-and-run --help >/dev/null
+            $run "./out/Reel-linux-$arch.AppImage" --appimage-extract-and-run --help >/dev/null
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
