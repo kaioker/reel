@@ -72,16 +72,28 @@ from Homebrew and uses its own test playlists.
 | | Built by | When | Files on the release |
 | --- | --- | --- | --- |
 | Mac | `release.sh`, on the Mac | "ship it" | `Reel.zip` plus its two signatures |
-| Linux | GitHub Actions (`.github/workflows/other-platforms.yml`) | when `release.sh` publishes the release | `reel-mpv-linux-x86_64.tar.gz`, `reel-mpv-linux-aarch64.tar.gz` |
+| Linux | GitHub Actions (`.github/workflows/other-platforms.yml`) | when `release.sh` publishes the release | `Reel-linux-x86_64.AppImage`, `Reel-linux-aarch64.AppImage`, `reel-mpv-linux-x86_64.tar.gz`, `reel-mpv-linux-aarch64.tar.gz` |
 | Windows | the same workflow | the same | `reel-mpv-windows-x86_64.zip` |
 
-The workflow checks out the release's own tag, so all three are built from the same commit. It runs each build
-once (`--help`, `--list`) before attaching it, and can also be started by hand from the Actions tab ("Run
-workflow"); then the files are kept as the run's artifacts instead of being attached to a release.
+The workflow checks out the release's own tag, so all three are built from the same commit. Before attaching
+anything it tests each download: the bundled mpv plays a test picture with no screen or speakers, and
+`reel-mpv --check` must find the download's own mpv and yt-dlp (the ARM AppImage runs under qemu for this). It
+can also be started by hand from the Actions tab ("Run workflow"); then the files are kept as the run's
+artifacts instead of being attached to a release.
 
-- **Linux** builds are static (musl), single files that run on any distribution with nothing else installed.
-  They can also be built on a Mac with `scripts/build-linux.sh` (one-time setup is described at the top of the script).
-- **Windows** builds are `reel-mpv.exe` plus the Swift and Visual C++ runtime DLLs it needs. Keep the files together.
+**mpv and yt-dlp come with the download**, as FFmpeg comes inside Reel.app, in a folder named `mpv` next to
+`reel-mpv`. reel-mpv uses mpv from there first (then PATH), and prefers a yt-dlp you installed yourself (you keep
+it up to date, and YouTube changes often) over its own. Each bundled file is pinned by release and SHA-256 in the
+workflow; `THIRD_PARTY_NOTICES.md` and `licenses/` (shipped in both downloads) cover their licenses.
+
+- **Linux:** `reel-mpv` itself is static (musl), one file that runs on any distribution. The **AppImage** adds a
+  portable mpv (pkgforge-dev's "anylinux" build, which carries its own libraries, unpacked inside) and yt-dlp's
+  standalone build. The plain `.tar.gz` is `reel-mpv` alone, for people who have mpv. `reel-mpv` can also be built
+  on a Mac with `scripts/build-linux.sh` (one-time setup is described at the top of the script); the AppImages
+  are only made by the workflow.
+- **Windows:** `reel-mpv.exe` plus the Swift and Visual C++ runtime DLLs it needs, and `mpv\` with shinchiro's
+  `mpv.exe` (the build mpv's website links to, FFmpeg built in) and `yt-dlp.exe`. Keep the files together.
+- Windows can't be built on a Mac (Swift can't target Windows from macOS reliably), so that stays on GitHub.
 - The Mac updater only downloads `Reel.zip*`, so the extra files don't affect it.
 
 ### Upkeep
@@ -93,6 +105,11 @@ update the version and the Linux SDK checksum (both listed on <https://www.swift
 - the local toolchain and SDK used by `scripts/build-linux.sh`, which picks them up by version automatically
 
 The workflow's actions are pinned to commit hashes. Update them deliberately, not automatically.
+
+The bundled mpv, yt-dlp and AppImage runtime are pinned too (the `MPV_*`, `YTDLP_*` and `APPIMAGE_RUNTIME_*`
+lines at the top of the workflow). yt-dlp is worth moving every release or two, because YouTube breaks old
+versions; mpv when a new version comes out. Take the SHA-256 from the file's digest on its GitHub release page,
+and update the versions in `THIRD_PARTY_NOTICES.md` to match.
 
 ## What `reel-mpv` does today
 
@@ -137,8 +154,11 @@ written for mpv 0.37 and later (Ubuntu 24.04's version) but has only been run on
 
 **Fitting into the system**
 - [ ] Media keys and Now Playing (MPRIS on Linux, the system media controls on Windows)
-- [ ] "Open with", file associations, menu entries and an installer (AppImage or Flatpak on Linux, an installer on Windows)
-- [ ] mpv bundled in the Windows download (today people have to install it themselves)
+- [x] mpv and yt-dlp bundled: a Linux AppImage and the Windows zip need nothing else installed
+- [ ] "Open with", file associations, menu entries and an installer on Windows (the AppImage has a menu entry
+  and file types, but only once something like AppImageLauncher or Gear Lever adds it)
+- [ ] A JavaScript runtime (Deno) for yt-dlp: YouTube still works without one, but yt-dlp warns that some
+  formats may be missing and that it will be needed
 - [ ] Automatic updates (the Mac's signature check uses Apple's CryptoKit; swift-crypto would replace it)
 - [ ] Format conversion off the Mac (it uses the Mac's hardware encoder)
 
@@ -152,8 +172,8 @@ written for mpv 0.37 and later (Ubuntu 24.04's version) but has only been run on
    panel, paste and drop, and everything saved back through ReelCore (see "How reel-mpv drives mpv"). Next: trying
    it on real Linux and Windows machines, the remaining panel features above, and black-bar cutting (mpv's
    `cropdetect` filter can report the bars; ReelCore's `Letterbox` decides when to cut).
-2. **Packaging.** mpv bundled on Windows, an AppImage or Flatpak on Linux, file associations, and signed
-   automatic updates using the same release key as the Mac.
+2. **Packaging** — *started.* Done: mpv and yt-dlp bundled (Linux AppImage, Windows zip). Next: an installer
+   and file associations on Windows, and signed automatic updates using the same release key as the Mac.
 3. **Fully native apps, if wanted.** A GTK window on Linux and a native Windows app, each with mpv built in
    (libmpv). This is the most polished result, but the screens have to be written for each platform.
 

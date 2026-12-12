@@ -86,7 +86,10 @@ jobs:
       - name: Tools
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends qemu-user-static binfmt-support squashfs-tools
+          sudo apt-get install -y -q --no-install-recommends qemu-user-static squashfs-tools
+          # register qemu for ARM programs (the package ships the rule; systemd loads it) and make sure it took
+          sudo systemctl restart systemd-binfmt
+          cat /proc/sys/fs/binfmt_misc/qemu-aarch64
       - name: Make the AppImages
         run: |
           set -euo pipefail
