@@ -69,6 +69,7 @@ jobs:
         with:
           name: linux
           path: out/*
+          if-no-files-found: error
 
   appimage:
     name: Linux AppImages (with mpv)
@@ -88,7 +89,8 @@ jobs:
           # only Ubuntu's own packages are needed: drop the runner's extra sources, which sometimes fail to load
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
           sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends qemu-user-static squashfs-tools
+          # (libc6-arm64-cross: the ARM C library, which yt-dlp's ARM build loads; mpv's AppImage carries its own)
+          sudo apt-get install -y -q --no-install-recommends qemu-user-static squashfs-tools libc6-arm64-cross
           # register qemu for ARM programs (the package ships the rule; systemd loads it) and make sure it took
           sudo systemctl restart systemd-binfmt
           cat /proc/sys/fs/binfmt_misc/qemu-aarch64
@@ -142,6 +144,7 @@ jobs:
           for arch in x86_64 aarch64; do
             echo "== $arch"
             run=""; [ "$arch" = aarch64 ] && run=qemu-aarch64-static  # see "Make the AppImages"
+            [ "$arch" = aarch64 ] && export QEMU_LD_PREFIX=/usr/aarch64-linux-gnu
             # mpv from the AppImage decodes a picture with no screen or speakers, started the way reel-mpv starts it
             # (its own folder as APPDIR, no APPIMAGE, updates off, yt-dlp on PATH: see mpvEnvironment in main.swift)
             env APPDIR="$PWD/AppDir-$arch/usr/bin/mpv" DISABLE_AUTO_UPDATES=1 PATH="$PWD/AppDir-$arch/usr/bin/mpv:$PATH" \
@@ -150,12 +153,14 @@ jobs:
             # and the finished AppImage finds its own mpv and yt-dlp (extract-and-run: no FUSE on the runner)
             $run "./out/Reel-linux-$arch.AppImage" --appimage-extract-and-run --check | tee check.txt
             grep -q "mpv v" check.txt && grep -q "^yt-dlp: .*/usr/bin/mpv/yt-dlp" check.txt
+            grep -A1 "^yt-dlp:" check.txt | grep -qE "^ +20[0-9]{2}\.[0-9]{2}\.[0-9]{2}"
             $run "./out/Reel-linux-$arch.AppImage" --appimage-extract-and-run --help >/dev/null
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: linux-appimage
           path: out/*
+          if-no-files-found: error
 
   windows:
     name: Windows (x86_64)
@@ -191,28 +196,34 @@ jobs:
           7z x mpv.7z -ompv-unpacked -y | Out-Null
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force pkg\mpv | Out-Null
-          # mpv.exe (FFmpeg and the rest built in), the DLL it needs, and its fonts setup (mpv\mpv\fonts.conf)
-          Copy-Item mpv-unpacked\mpv.exe, mpv-unpacked\d3dcompiler_43.dll pkg\mpv\
+          # mpv.exe (FFmpeg and the rest built in), mpv.com (the same in a terminal, showing its messages), the DLL
+          # it needs, and its fonts setup (mpv\mpv\fonts.conf)
+          Copy-Item mpv-unpacked\mpv.exe, mpv-unpacked\mpv.com, mpv-unpacked\d3dcompiler_43.dll pkg\mpv\
           Copy-Item mpv-unpacked\mpv pkg\mpv\mpv -Recurse
           Fetch pkg\mpv\yt-dlp.exe "$env:YTDLP_URL/yt-dlp.exe" $env:YTDLP_WINDOWS_SHA256
       - name: Test and zip
         shell: pwsh
         run: |
-          .\pkg\mpv\mpv.exe --no-config --vo=null --ao=null --msg-level=all=warn "av://lavfi:testsrc=duration=2"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $ErrorActionPreference = 'Stop'
+          # mpv.com, not mpv.exe: mpv.exe is a windowed program, which PowerShell neither waits for nor gets an exit
+          # code from (and "exit $LASTEXITCODE" with none quietly ends the step as a success)
+          .\pkg\mpv\mpv.com --no-config --vo=null --ao=null --frames=1 --msg-level=all=warn docs\icon-256.png
+          if ($LASTEXITCODE -ne 0) { throw "mpv couldn't decode a picture ($LASTEXITCODE)" }
           .\pkg\reel-mpv.exe --help
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($LASTEXITCODE -ne 0) { throw "reel-mpv --help failed ($LASTEXITCODE)" }
           .\pkg\reel-mpv.exe --list
           $check = .\pkg\reel-mpv.exe --check
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($LASTEXITCODE -ne 0) { throw "reel-mpv --check failed ($LASTEXITCODE)" }
           $check
           if (-not ($check -match 'mpv\\mpv\.exe') -or -not ($check -match 'mpv\\yt-dlp\.exe')) { throw "reel-mpv didn't pick its own mpv and yt-dlp" }
+          if (-not ($check -match 'mpv v\d') -or -not ($check -match '^\s+20\d\d\.\d\d\.\d\d')) { throw "the bundled mpv or yt-dlp didn't run" }
           Compress-Archive -Path pkg\* -DestinationPath out\reel-mpv-windows-x86_64.zip
           Get-ChildItem out
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: windows
           path: out/*
+          if-no-files-found: error
 
   attach:
     name: Attach to the release
