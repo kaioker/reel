@@ -51,7 +51,7 @@ enum HoverKeys {
         guard let h, h != HANDLE(bitPattern: -1) else { return false }
         defer { CloseHandle(h) }
         var written: DWORD = 0
-        return bytes.withUnsafeBytes { WriteFile(h, $0.baseAddress, DWORD($0.count), &written, nil).boolValue }
+        return bytes.withUnsafeBytes { WriteFile(h, $0.baseAddress, DWORD($0.count), &written, nil) }
     }
 
     static func start(mpv pid: Int32) {
@@ -61,7 +61,7 @@ enum HoverKeys {
         let hookThread = Thread {
             guard SetWindowsHookExW(WH_KEYBOARD_LL, hoverHook, GetModuleHandleW(nil), 0) != nil else { return }
             var msg = MSG()
-            while GetMessageW(&msg, nil, 0, 0).boolValue {
+            while GetMessageW(&msg, nil, 0, 0) {
                 TranslateMessage(&msg)
                 DispatchMessageW(&msg)
             }
@@ -113,7 +113,7 @@ enum HoverKeys {
     /// The pointer is over mpv's window, and another app is active (when mpv is, it reads its keys itself).
     static func hovering() -> Bool {
         var pt = POINT()
-        guard GetCursorPos(&pt).boolValue else { return false }
+        guard GetCursorPos(&pt) else { return false }
         return owner(WindowFromPoint(pt)) == mpvProcess && owner(GetForegroundWindow()) != mpvProcess
     }
 
@@ -128,7 +128,7 @@ enum HoverKeys {
                 pipe = h
             }
             var written: DWORD = 0
-            let ok = line.withUnsafeBytes { WriteFile(pipe, $0.baseAddress, DWORD($0.count), &written, nil).boolValue }
+            let ok = line.withUnsafeBytes { WriteFile(pipe, $0.baseAddress, DWORD($0.count), &written, nil) }
             if ok { return }
             CloseHandle(pipe)
             pipe = nil          // mpv went away or restarted the pipe: open it again once
