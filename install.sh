@@ -1,5 +1,6 @@
 #!/bin/zsh
-# Installs (or updates to) the newest Reel release in /Applications.
+# Installs (or updates to) the newest Reel release in /Applications, or in your own Applications folder
+# (~/Applications) if this account can't change /Applications. No administrator password either way.
 #   curl -fsSL https://raw.githubusercontent.com/kaioker/reel/main/install.sh | zsh
 #
 # Nothing already installed is touched until the download has passed every check: it must carry a valid signature
@@ -9,7 +10,21 @@
 set -e
 setopt pipefail
 REPO="https://github.com/kaioker/reel/releases/latest/download"
+fail() { print -r -- "Reel wasn't installed: $1"; exit 1; }
+
+# Can Reel run here at all? (sysctl, not uname: a Terminal running under Rosetta calls an M-series Mac Intel)
+[[ "$(sysctl -n hw.optional.arm64 2>/dev/null)" == 1 ]] || fail "this Mac has an Intel processor, and Reel needs Apple Silicon (M1 or later)."
+autoload -Uz is-at-least
+MACOS=$(sw_vers -productVersion)
+is-at-least 13.0 "$MACOS" || fail "this Mac has macOS $MACOS, and Reel needs macOS 13 or later."
+
 APPS=${REEL_INSTALL_DIR:-/Applications}          # (REEL_INSTALL_DIR: somewhere else, e.g. to try this out)
+# An account that isn't an administrator can't change /Applications: use its own folder, unless there's already a
+# Reel in /Applications (a second copy beside it would only confuse things).
+if [[ -z "$REEL_INSTALL_DIR" && ! -w "$APPS" && ! -e "$APPS/Reel.app" ]]; then
+  APPS="$HOME/Applications"
+  mkdir -p "$APPS"
+fi
 TARGET="$APPS/Reel.app" STAGED="$APPS/.Reel.app.install" PREVIOUS="$APPS/.Reel.app.previous"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"; rm -rf "$STAGED"' EXIT
@@ -21,8 +36,6 @@ MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE3GgHeg+bMXpgWcUMbb8YI+PJNgOb
 BEnFAxOYlOnEFPbLBymBcYHGzDkDeo/6boB4FLhjrj+nXl3Omt/QOI00jQ==
 -----END PUBLIC KEY-----
 KEY
-
-fail() { print -r -- "Reel wasn't installed: $1"; exit 1; }
 
 echo "Downloading Reel…"
 curl -fL --progress-bar -o "$TMP/Reel.zip" "${REEL_INSTALL_ZIP_URL:-$REPO/Reel.zip}" || fail "the download didn't finish."
@@ -62,6 +75,6 @@ else
   [[ -e "$PREVIOUS" ]] && mv "$PREVIOUS" "$TARGET"
   fail "the new copy didn't check out once in place, so the previous one was put back."
 fi
-xattr -dr com.apple.quarantine "$TARGET" 2>/dev/null || true   # skip the "unidentified developer" prompt
+xattr -dr com.apple.quarantine "$TARGET" 2>/dev/null || true   # (curl adds no mark, so there's nothing to ask about)
 echo "Installed Reel v$VERSION in $APPS"
 [[ -n "$REEL_INSTALL_NOOPEN" ]] || open "$TARGET"

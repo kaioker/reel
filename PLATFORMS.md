@@ -71,7 +71,7 @@ from Homebrew and uses its own test playlists.
 
 | | Built by | When | Files on the release |
 | --- | --- | --- | --- |
-| Mac | `release.sh`, on the Mac | "ship it" | `Reel.zip` plus its two signatures |
+| Mac | `release.sh`, on the Mac | "ship it" | `Reel-Installer.pkg` (for people), `Reel.zip` plus its two signatures (updates and `install.sh`) |
 | Linux | GitHub Actions (`.github/workflows/other-platforms.yml`) | when `release.sh` publishes the release | `Reel-linux-x86_64.AppImage`, `Reel-linux-aarch64.AppImage`, `reel-mpv-linux-x86_64.tar.gz`, `reel-mpv-linux-aarch64.tar.gz` |
 | Windows | the same workflow | the same | `Reel-Setup-windows-x86_64.exe` (installer), `reel-mpv-windows-x86_64.zip` (portable) |
 | Update signatures | `scripts/sign-other-platforms.sh`, on the Mac (release.sh runs it) | once the workflow has attached its files | `.sig` for the two AppImages and the installer |
@@ -87,6 +87,10 @@ artifacts instead of being attached to a release.
 it up to date, and YouTube changes often) over its own. Each bundled file is pinned by release and SHA-256 in the
 workflow; `THIRD_PARTY_NOTICES.md` and `licenses/` (shipped in both downloads) cover their licenses.
 
+- **Mac:** `scripts/build-mac-installer.sh` wraps the finished Reel.app in `Reel-Installer.pkg` (`packaging/mac`). It
+  refuses Intel Macs and macOS before 13 with a reason, installs for everyone or for one person without an
+  administrator, and gives the app to the person installing, so Reel can update itself. It isn't registered with
+  Apple, so a downloaded copy needs "Open Anyway" once.
 - **Linux:** `reel-mpv` itself is static (musl), one file that runs on any distribution. The **AppImage** adds a
   portable mpv (pkgforge-dev's "anylinux" build, which carries its own libraries, unpacked inside) and yt-dlp's
   standalone build. The plain `.tar.gz` is `reel-mpv` alone, for people who have mpv. `reel-mpv` can also be built
@@ -106,6 +110,8 @@ workflow; `THIRD_PARTY_NOTICES.md` and `licenses/` (shipped in both downloads) c
   release key the Mac app uses (swift-crypto stands in for CryptoKit). The AppImage replaces itself; an installed
   Windows copy runs the new installer quietly once Reel closes; both then open where you were. The zip and
   `.tar.gz` are pointed at the release page. Builds of your own (and the workflow's non-release runs) don't update.
+- The Windows job runs on `windows-2022` on purpose: newer Visual Studio headers need a newer Clang than Swift 6.4
+  has, and swift-crypto's C++ then doesn't compile. Try `windows-latest` again when Swift moves.
 - Windows can't be built on a Mac (Swift can't target Windows from macOS reliably), so that stays on GitHub.
 - The Mac updater only downloads `Reel.zip*`, so the extra files don't affect it.
 

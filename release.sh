@@ -1,6 +1,6 @@
 #!/bin/zsh
 # Builds a new version of Reel and publishes it as the latest GitHub release.
-#   ./release.sh            → builds vYY.WW.NN, commits VERSION, tags, pushes, uploads Reel.zip
+#   ./release.sh            → builds vYY.WW.NN, commits VERSION, tags, pushes, uploads Reel.zip and the installer
 # Source changes must be committed first (only VERSION may be uncommitted).
 set -e
 cd "$(dirname "$0")"
@@ -28,7 +28,8 @@ rm -rf "$OUT" && mkdir -p "$OUT"
 ditto -c -k --keepParent Reel.app "$OUT/Reel.zip"
 swift scripts/release-signing.swift sign "$OUT/Reel.zip"          # → Reel.zip.sig (Reel checks it), Reel.zip.p256.sig (install.sh)
 swift scripts/release-signing.swift verify "$OUT/Reel.zip"
-rm -rf Reel.app   # the zip is what ships; don't leave a second copy of Reel lying around
+scripts/build-mac-installer.sh Reel.app "$OUT/Reel-Installer.pkg"   # for people; Reel.zip is what updates and install.sh use
+rm -rf Reel.app   # the zip and installer are what ship; don't leave a second copy of Reel lying around
 
 git add VERSION
 git commit -q -m "Release $TAG" -m "Reel was designed and directed by kaioker and built by Claude, Anthropic's AI."
@@ -36,8 +37,8 @@ git tag "$TAG"
 git push -q
 git push -q origin "$TAG"
 
-"$GH" release create "$TAG" "$OUT/Reel.zip" "$OUT/Reel.zip.sig" "$OUT/Reel.zip.p256.sig" --title "Reel $TAG" --latest \
-  --notes "Install or update: \`./install.sh\` (or download Reel.zip, unzip, and drag Reel.app to Applications)."
+"$GH" release create "$TAG" "$OUT/Reel.zip" "$OUT/Reel.zip.sig" "$OUT/Reel.zip.p256.sig" "$OUT/Reel-Installer.pkg" --title "Reel $TAG" --latest \
+  --notes "Mac: open Reel-Installer.pkg ([how to](https://github.com/kaioker/reel#install)). Windows: Reel-Setup-windows-x86_64.exe. Linux: the AppImage. Windows and Linux files appear about 20 minutes after the release."
 echo "Published Reel $TAG"
 
 # the Linux and Windows downloads are built by GitHub now; sign their update files when they're up

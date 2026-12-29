@@ -1,0 +1,23 @@
+#!/bin/zsh
+# After Reel.app is in place ($2 is the folder it went to). Runs as root when installed for everyone, as the user
+# when installed for them alone.
+APP="$2/Reel.app"
+USER_NAME=$(/usr/bin/stat -f %Su /dev/console)
+[[ -d "$APP" ]] || { echo "Reel.app isn't at $APP"; exit 1; }
+
+# Reel updates itself by swapping its own app, so it has to belong to the person using it, as it does when it's
+# dragged into Applications. (Installer leaves it to root.)
+if [[ $EUID -eq 0 && -n "$USER_NAME" && "$USER_NAME" != root ]]; then
+  /usr/sbin/chown -R "$USER_NAME:staff" "$APP" || exit 1
+fi
+/usr/bin/codesign --verify --deep --strict "$APP" || { echo "The installed Reel.app doesn't verify"; exit 1; }
+
+# Open it (not for command-line installs)
+if [[ -z "$COMMAND_LINE_INSTALL" ]]; then
+  if [[ $EUID -eq 0 && "$USER_NAME" != root ]]; then
+    /bin/launchctl asuser "$(/usr/bin/id -u "$USER_NAME")" /usr/bin/sudo -u "$USER_NAME" /usr/bin/open "$APP" || true
+  else
+    /usr/bin/open "$APP" || true
+  fi
+fi
+exit 0

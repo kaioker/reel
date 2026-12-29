@@ -125,17 +125,20 @@ The full list is in **Help → Reel Help** (⌘?).
 
 ## Install
 
-1. [Download Reel.zip](https://github.com/kaioker/reel/releases/latest/download/Reel.zip) and open it.
-2. Drag **Reel** into your **Applications** folder.
-3. Open Reel. Reel isn't from the App Store, so the first time macOS asks whether to trust it.
-   Go to **System Settings → Privacy & Security**, scroll down, and click **Open Anyway** next to Reel.
-   You only need to do this once.
+1. [Download the installer](https://github.com/kaioker/reel/releases/latest/download/Reel-Installer.pkg) and open it.
+2. macOS says it can't verify it, because Reel isn't registered with Apple. Click **Done** (not Move to Trash).
+3. Go to **System Settings → Privacy & Security**, scroll down, and click **Open Anyway** next to
+   Reel-Installer.pkg.
+4. Follow the installer. **Install for me only** needs no administrator password. Reel then opens without a warning.
 
-Or install from Terminal:
+Or install from Terminal, where macOS doesn't ask at all:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/kaioker/reel/main/install.sh | zsh
 ```
+
+Prefer to do it by hand? [Reel.zip](https://github.com/kaioker/reel/releases/latest/download/Reel.zip) has the app
+by itself: drag it into **Applications**, then allow it in Privacy & Security the same way.
 
 **Requirements:** a Mac with Apple Silicon (M1 or later) running macOS 13 Ventura or later.
 Liquid Glass styling appears on macOS 26 Tahoe; earlier versions get a frosted look instead.
@@ -145,8 +148,8 @@ Liquid Glass styling appears on macOS 26 Tahoe; earlier versions get a frosted l
 Reel's playlists, `.reel` files and link handling (YouTube, X, Bilibili, streams, M3U/PLS lists) live in one
 shared library, `ReelCore`, that the Mac app is built on. `reel-mpv` uses the same library on Linux and Windows,
 with [mpv](https://mpv.io) doing the playing in a small borderless window that stays on top, Reel's keys and a
-playlist panel (Tab). It's early: no hover controls, gestures, installer or automatic updates yet, and it hasn't
-been tried much on real Linux and Windows machines. [PLATFORMS.md](PLATFORMS.md) has what's shared, how each
+playlist panel (Tab). It's early: it doesn't have everything the Mac app has, and it hasn't been tried much on
+real Linux and Windows machines. [PLATFORMS.md](PLATFORMS.md) has what's shared, how each
 version is built, what's still missing and the plan.
 
 Every release includes it, built from the same code as the Mac app:
@@ -155,9 +158,12 @@ Every release includes it, built from the same code as the Mac app:
   [ARM](https://github.com/kaioker/reel/releases/latest/download/Reel-linux-aarch64.AppImage). One AppImage that
   runs on any distribution, with mpv and yt-dlp inside: make it executable (`chmod +x Reel-linux-*.AppImage`)
   and run it. (AppImages need FUSE, which most desktops have; without it, run it with `--appimage-extract-and-run`.)
+  `--install` adds Reel to your apps menu.
   If you already have mpv, `reel-mpv-linux-*.tar.gz` on the release is reel-mpv alone.
-- **Windows:** [64-bit](https://github.com/kaioker/reel/releases/latest/download/reel-mpv-windows-x86_64.zip),
-  with mpv and yt-dlp inside. Unzip it, keep the files together and run `reel-mpv.exe`.
+- **Windows:** [installer, 64-bit](https://github.com/kaioker/reel/releases/latest/download/Reel-Setup-windows-x86_64.exe),
+  with mpv and yt-dlp inside and no administrator password needed. SmartScreen warns the first time: click
+  **More info**, then **Run anyway**. There's also a
+  [zip](https://github.com/kaioker/reel/releases/latest/download/reel-mpv-windows-x86_64.zip) to run without installing.
 
 Nothing else needs installing. If you have your own yt-dlp it uses that instead, so YouTube keeps working as
 you update it; `reel-mpv --check` shows which mpv and yt-dlp it's using.

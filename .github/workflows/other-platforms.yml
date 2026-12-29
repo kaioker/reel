@@ -178,7 +178,9 @@ jobs:
 
   windows:
     name: Windows (x86_64)
-    runs-on: windows-latest
+    # Visual Studio 2022, not windows-latest: Visual Studio 18's C++ headers need Clang 22 or newer, and Swift 6.4's
+    # is older, so swift-crypto's C++ doesn't compile there (error STL1000). Look at this again when SWIFT moves.
+    runs-on: windows-2022
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
