@@ -63,13 +63,14 @@ Root: HKA; Subkey: "Software\Classes\Reel.Media\shell\open"; ValueType: string; 
 Root: HKA; Subkey: "Software\Classes\Reel.Media\shell\open\command"; ValueType: string; ValueData: """{app}\Reel.exe"" ""%1"""
 ; .reel playlists open in Reel, with the playlist icon
 Root: HKA; Subkey: "Software\Classes\.reel"; ValueType: string; ValueData: "Reel.Playlist"; Flags: uninsdeletevalue
-Root: HKA; Subkey: "Software\Classes\.reel\OpenWithProgids"; ValueType: none; ValueName: "Reel.Playlist"; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.reel\OpenWithProgids"; ValueType: string; ValueName: "Reel.Playlist"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\Reel.Playlist"; ValueType: string; ValueData: "Reel playlist"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\Reel.Playlist\DefaultIcon"; ValueType: string; ValueData: "{app}\reel-playlist.ico"
 Root: HKA; Subkey: "Software\Classes\Reel.Playlist\shell\open\command"; ValueType: string; ValueData: """{app}\Reel.exe"" ""%1"""
 Root: HKA; Subkey: "Software\Classes\Applications\Reel.exe\SupportedTypes"; ValueType: string; ValueName: ".reel"; ValueData: ""
+; (an empty text value: with ValueType none, Inno Setup makes the key but never writes the value)
 #define Media(Ext) \
-  "Root: HKA; Subkey: ""Software\Classes\" + Ext + "\OpenWithProgids""; ValueType: none; ValueName: ""Reel.Media""; Flags: uninsdeletevalue" + NewLine + \
+  "Root: HKA; Subkey: ""Software\Classes\" + Ext + "\OpenWithProgids""; ValueType: string; ValueName: ""Reel.Media""; ValueData: """"; Flags: uninsdeletevalue" + NewLine + \
   "Root: HKA; Subkey: ""Software\Classes\Applications\Reel.exe\SupportedTypes""; ValueType: string; ValueName: """ + Ext + """; ValueData: """"" + NewLine
 #emit Media(".mp4")
 #emit Media(".m4v")
