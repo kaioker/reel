@@ -39,6 +39,15 @@ p { margin: 0 0 1em; }
 .lockup svg { height: 34px; width: calc(34px * 13.32); }
 .lockup.small svg { height: 28px; width: calc(28px * 13.32); }
 
+/* The way back to projectpine.com: above the nav, and again in the footer */
+.home { color: var(--ink-soft); font-size: 16px; border-bottom: 1px solid rgba(34, 18, 59, .08); }
+.home .wrap { display: flex; align-items: center; justify-content: space-between; gap: 20px; min-height: 44px; }
+.home a { display: inline-flex; align-items: center; gap: 8px; padding: 8px 0; color: var(--violet); font-weight: 700; text-decoration: none; }
+.home a:hover { text-decoration: underline; }
+.home svg, .pine svg { color: #0b8a73; }
+.pine { display: inline-flex; align-items: center; gap: 10px; padding: 12px 22px 12px 18px; border-radius: 999px; background: var(--paper); color: var(--ink); font-weight: 700; text-decoration: none; box-shadow: 0 6px 18px -10px rgba(34, 18, 59, .45); }
+.pine:hover { color: var(--violet); }
+
 /* Nav */
 .nav { position: sticky; top: 0; z-index: 20; background: rgba(255, 248, 241, .82);
   backdrop-filter: saturate(1.6) blur(14px); -webkit-backdrop-filter: saturate(1.6) blur(14px);
@@ -192,6 +201,7 @@ kbd { font-family: "Roboto Condensed", system-ui, sans-serif; font-weight: 700; 
   .band { padding: 80px 0; }
 }
 @media (max-width: 560px) {
+  .home .wrap > span { display: none; }
   body { font-size: 18px; }
   .wrap { padding: 0 16px; }
   .lockup svg { height: 22px; width: calc(22px * 13.32); }
